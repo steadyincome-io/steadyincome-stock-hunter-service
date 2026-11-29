@@ -1,284 +1,292 @@
 ticker,name,asset_type,sector,industry,market_cap
-AAPL,Apple Inc.,Stock,Technology,Consumer Electronics,4978.1
-MSFT,Microsoft Corporation,Stock,Technology,Software - Infrastructure,3598.1
-GOOGL,Alphabet Inc.,Stock,Communication Services,Internet Content & Information,3261.5
-GOOG,Alphabet Inc.,Stock,Communication Services,Internet Content & Information,3245.6
+AAPL,Apple Inc.,Stock,Technology,Consumer Electronics,5210.4
+MSFT,Microsoft Corporation,Stock,Technology,Software - Infrastructure,3660.0
+GOOGL,Alphabet Inc.,Stock,Communication Services,Internet Content & Information,3380.4
+GOOG,Alphabet Inc.,Stock,Communication Services,Internet Content & Information,3349.4
 NVDA,NVIDIA Corporation,Stock,Technology,Semiconductors,3031.2
-AMZN,"Amazon.com, Inc.",Stock,Consumer Cyclical,Internet Retail,2668.9
+AMZN,"Amazon.com, Inc.",Stock,Consumer Cyclical,Internet Retail,2747.8
 VTI,Vanguard Morningstar Total Stock Market ETF,ETF,ETF,,1818.1
+SPCX,Space Exploration Technologies Corp.,Stock,Industrials,Aerospace & Defense,1814.3
 VOO,Vanguard S&P 500 ETF,ETF,ETF,,1735.7
-SPCX,Space Exploration Technologies Corp.,Stock,Industrials,Aerospace & Defense,1735.5
-AVGO,Broadcom Inc.,Stock,Technology,Semiconductors,1453.1
-META,"Meta Platforms, Inc.",Stock,Communication Services,Internet Content & Information,1433.6
-TSLA,"Tesla, Inc.",Stock,Consumer Cyclical,Auto Manufacturers,1366.9
-BRK.A,Berkshire Hathaway Inc.,Stock,Financial Services,Insurance - Diversified,1211.0
-BRK.B,Berkshire Hathaway Inc.,Stock,Financial Services,Insurance - Diversified,1211.0
-LLY,Eli Lilly and Company,Stock,Healthcare,Drug Manufacturers - General,1199.9
-ANT,"Anthropic, PBC Class A Common Stock",Stock,Technology,Software - Application,1188.4
-WMT,Walmart Inc.,Stock,Consumer Defensive,Discount Stores,1015.1
+META,"Meta Platforms, Inc.",Stock,Communication Services,Internet Content & Information,1607.8
+TSLA,"Tesla, Inc.",Stock,Consumer Cyclical,Auto Manufacturers,1581.1
+AVGO,Broadcom Inc.,Stock,Technology,Semiconductors,1491.0
+LLY,Eli Lilly and Company,Stock,Healthcare,Drug Manufacturers - General,1240.3
+BRK.A,Berkshire Hathaway Inc.,Stock,Financial Services,Insurance - Diversified,1236.2
+BRK.B,Berkshire Hathaway Inc.,Stock,Financial Services,Insurance - Diversified,1233.9
+ANT,"Anthropic, PBC Class A Common Stock",Stock,Technology,Software - Application,1228.1
+WMT,Walmart Inc.,Stock,Consumer Defensive,Discount Stores,1056.2
 IVV,iShares Core S&P 500 ETF,ETF,ETF,,870.0
-JPM,JPMorgan Chase & Co.,Stock,Financial Services,Banks - Diversified,824.6
+JPM,JPMorgan Chase & Co.,Stock,Financial Services,Banks - Diversified,857.7
+V,Visa Inc.,Stock,Financial Services,Credit Services,801.5
 SPY,State Street SPDR S&P 500 ETF Trust,ETF,ETF,,796.9
-V,Visa Inc.,Stock,Financial Services,Credit Services,749.8
-AMD,"Advanced Micro Devices, Inc.",Stock,Technology,Semiconductors,702.4
-MU,"Micron Technology, Inc.",Stock,Technology,Semiconductors,672.6
-XOM,ExxonMobil Holdings Corporation,Stock,Energy,Oil & Gas Integrated,652.6
-JNJ,Johnson & Johnson,Stock,Healthcare,Drug Manufacturers - General,651.1
+MU,"Micron Technology, Inc.",Stock,Technology,Semiconductors,734.2
+AMD,"Advanced Micro Devices, Inc.",Stock,Technology,Semiconductors,702.6
+JNJ,Johnson & Johnson,Stock,Healthcare,Drug Manufacturers - General,663.2
+XOM,ExxonMobil Holdings Corporation,Stock,Energy,Oil & Gas Integrated,653.4
 VXUS,Vanguard Total International Stock ETF,ETF,ETF,,630.0
-MA,Mastercard Incorporated,Stock,Financial Services,Credit Services,545.0
-ABBV,AbbVie Inc.,Stock,Healthcare,Drug Manufacturers - General,505.9
-COST,Costco Wholesale Corporation,Stock,Consumer Defensive,Discount Stores,488.4
+MA,Mastercard Incorporated,Stock,Financial Services,Credit Services,581.0
+ABBV,AbbVie Inc.,Stock,Healthcare,Drug Manufacturers - General,515.9
+COST,Costco Wholesale Corporation,Stock,Consumer Defensive,Discount Stores,486.5
 QQQ,"Invesco QQQ Trust, Series 1",ETF,ETF,,463.8
-KO,The Coca-Cola Company,Stock,Consumer Defensive,Beverages - Non-Alcoholic,417.2
-CVX,Chevron Corporation,Stock,Energy,Oil & Gas Integrated,406.6
+KO,The Coca-Cola Company,Stock,Consumer Defensive,Beverages - Non-Alcoholic,419.0
+PLTR,Palantir Technologies Inc.,Stock,Technology,Software - Infrastructure,414.8
+CVX,Chevron Corporation,Stock,Energy,Oil & Gas Integrated,414.5
+PG,The Procter & Gamble Company,Stock,Consumer Defensive,Household & Personal Products,400.7
 BND,Vanguard Total Bond Market ETF,ETF,ETF,,400.6
-PG,The Procter & Gamble Company,Stock,Consumer Defensive,Household & Personal Products,392.6
+CSCO,"Cisco Systems, Inc.",Stock,Technology,Communication Equipment,382.6
 VUG,Vanguard Morningstar Growth ETF,ETF,ETF,,370.5
-CSCO,"Cisco Systems, Inc.",Stock,Technology,Communication Equipment,357.3
-PLTR,Palantir Technologies Inc.,Stock,Technology,Software - Infrastructure,345.7
-HD,"The Home Depot, Inc.",Stock,Consumer Cyclical,Home Improvement Retail,338.3
-MRK,"Merck & Co., Inc.",Stock,Healthcare,Drug Manufacturers - General,329.7
-BAC,Bank of America Corporation,Stock,Financial Services,Banks - Diversified,324.6
-GE,GE Aerospace,Stock,Industrials,Aerospace & Defense,319.9
-ORCL,Oracle Corporation,Stock,Technology,Software - Infrastructure,315.5
+HD,"The Home Depot, Inc.",Stock,Consumer Cyclical,Home Improvement Retail,361.4
+MRK,"Merck & Co., Inc.",Stock,Healthcare,Drug Manufacturers - General,348.4
+BAC,Bank of America Corporation,Stock,Financial Services,Banks - Diversified,338.6
+GE,GE Aerospace,Stock,Industrials,Aerospace & Defense,334.7
+ORCL,Oracle Corporation,Stock,Technology,Software - Infrastructure,334.0
+UNH,UnitedHealth Group Incorporated,Stock,Healthcare,Healthcare Plans,314.9
 VEA,Vanguard FTSE Developed Markets ETF,ETF,ETF,,309.1
-UNH,UnitedHealth Group Incorporated,Stock,Healthcare,Healthcare Plans,304.5
-PM,Philip Morris International Inc.,Stock,Consumer Defensive,Tobacco,286.9
-PANW,"Palo Alto Networks, Inc.",Stock,Technology,Software - Infrastructure,281.9
-INTC,Intel Corporation,Stock,Technology,Semiconductors,272.6
+INTC,Intel Corporation,Stock,Technology,Semiconductors,305.1
+PANW,"Palo Alto Networks, Inc.",Stock,Technology,Software - Infrastructure,301.1
+PM,Philip Morris International Inc.,Stock,Consumer Defensive,Tobacco,292.7
+RTX,RTX Corporation,Stock,Industrials,Aerospace & Defense,267.8
+MS,Morgan Stanley,Stock,Financial Services,Capital Markets,267.1
 VTV,Vanguard Morningstar Value ETF,ETF,ETF,,266.9
-MS,Morgan Stanley,Stock,Financial Services,Capital Markets,258.9
-RTX,RTX Corporation,Stock,Industrials,Aerospace & Defense,256.6
-TMO,Thermo Fisher Scientific Inc.,Stock,Healthcare,Diagnostics & Research,248.1
-TXN,Texas Instruments Incorporated,Stock,Technology,Semiconductors,241.0
-AMAT,"Applied Materials, Inc.",Stock,Technology,Semiconductor Equipment & Materials,240.2
-WFC,Wells Fargo & Company,Stock,Financial Services,Banks - Diversified,236.0
-AMGN,Amgen Inc.,Stock,Healthcare,Drug Manufacturers - General,235.6
-CRWD,"CrowdStrike Holdings, Inc.",Stock,Technology,Software - Infrastructure,234.9
-CAT,Caterpillar Inc.,Stock,Industrials,Farm & Heavy Construction Machinery,233.6
-NFLX,"Netflix, Inc.",Stock,Communication Services,Entertainment,233.0
-LRCX,Lam Research Corporation,Stock,Technology,Semiconductor Equipment & Materials,228.9
-GS,"The Goldman Sachs Group, Inc.",Stock,Financial Services,Capital Markets,228.1
+TXN,Texas Instruments Incorporated,Stock,Technology,Semiconductors,257.5
+CAT,Caterpillar Inc.,Stock,Industrials,Farm & Heavy Construction Machinery,257.0
+AMGN,Amgen Inc.,Stock,Healthcare,Drug Manufacturers - General,256.4
+AMAT,"Applied Materials, Inc.",Stock,Technology,Semiconductor Equipment & Materials,255.6
+TMO,Thermo Fisher Scientific Inc.,Stock,Healthcare,Diagnostics & Research,253.1
+NFLX,"Netflix, Inc.",Stock,Communication Services,Entertainment,250.2
+WFC,Wells Fargo & Company,Stock,Financial Services,Banks - Diversified,247.0
+LRCX,Lam Research Corporation,Stock,Technology,Semiconductor Equipment & Materials,240.7
+GS,"The Goldman Sachs Group, Inc.",Stock,Financial Services,Capital Markets,234.5
+IBM,International Business Machines Corporation,Stock,Technology,Information Technology Services,234.5
+CRWD,"CrowdStrike Holdings, Inc.",Stock,Technology,Software - Infrastructure,223.8
 VO,Vanguard Morningstar Mid-Cap ETF,ETF,ETF,,222.4
-IBM,International Business Machines Corporation,Stock,Technology,Information Technology Services,212.1
-ANET,"Arista Networks, Inc.",Stock,Technology,Computer Hardware,211.8
-GILD,"Gilead Sciences, Inc.",Stock,Healthcare,Drug Manufacturers - General,206.4
-AXP,American Express Company,Stock,Financial Services,Credit Services,202.3
-DIS,The Walt Disney Company,Stock,Communication Services,Entertainment,201.5
-MCD,McDonald's Corporation,Stock,Consumer Cyclical,Restaurants,192.8
-VZ,Verizon Communications Inc.,Stock,Communication Services,Telecom Services,192.6
-PEP,"PepsiCo, Inc.",Stock,Consumer Defensive,Beverages - Non-Alcoholic,191.5
+ANET,"Arista Networks, Inc.",Stock,Technology,Computer Hardware,220.8
+GILD,"Gilead Sciences, Inc.",Stock,Healthcare,Drug Manufacturers - General,219.5
+DIS,The Walt Disney Company,Stock,Communication Services,Entertainment,217.3
+AXP,American Express Company,Stock,Financial Services,Credit Services,212.2
+DELL,Dell Technologies Inc.,Stock,Technology,Computer Hardware,201.5
+MCD,McDonald's Corporation,Stock,Consumer Cyclical,Restaurants,199.5
+PEP,"PepsiCo, Inc.",Stock,Consumer Defensive,Beverages - Non-Alcoholic,197.1
+VZ,Verizon Communications Inc.,Stock,Communication Services,Telecom Services,197.0
+GEV,GE Vernova Inc.,Stock,Industrials,Specialty Industrial Machinery,194.6
+QCOM,QUALCOMM Incorporated,Stock,Technology,Semiconductors,191.8
+C,Citigroup Inc.,Stock,Financial Services,Banks - Diversified,191.3
 IEFA,iShares Core MSCI EAFE ETF,ETF,ETF,,189.3
-GEV,GE Vernova Inc.,Stock,Industrials,Specialty Industrial Machinery,185.1
-C,Citigroup Inc.,Stock,Financial Services,Banks - Diversified,183.1
+ABT,Abbott Laboratories,Stock,Healthcare,Medical Devices,187.2
+APH,Amphenol Corporation,Stock,Technology,Electronic Components,185.5
+KLAC,KLA Corporation,Stock,Technology,Semiconductor Equipment & Materials,183.5
+WELL,Welltower Inc.,Stock,Real Estate,REIT - Healthcare Facilities,183.2
 SPYM,State Street SPDR Portfolio S&P 500 ETF,ETF,ETF,,181.8
-ABT,Abbott Laboratories,Stock,Healthcare,Medical Devices,178.4
+TMUS,"T-Mobile US, Inc.",Stock,Communication Services,Telecom Services,180.3
+BLK,"BlackRock, Inc.",Stock,Financial Services,Asset Management,180.2
+NEE,"NextEra Energy, Inc.",Stock,Utilities,Utilities - Regulated Electric,178.2
 VB,Vanguard Morningstar Small-Cap ETF,ETF,ETF,,178.2
-DELL,Dell Technologies Inc.,Stock,Technology,Computer Hardware,176.8
-WELL,Welltower Inc.,Stock,Real Estate,REIT - Healthcare Facilities,176.3
-TMUS,"T-Mobile US, Inc.",Stock,Communication Services,Telecom Services,175.4
-NEE,"NextEra Energy, Inc.",Stock,Utilities,Utilities - Regulated Electric,175.0
-APH,Amphenol Corporation,Stock,Technology,Electronic Components,172.2
-UNP,Union Pacific Corporation,Stock,Industrials,Railroads,170.7
-BLK,"BlackRock, Inc.",Stock,Financial Services,Asset Management,170.1
-ADI,"Analog Devices, Inc.",Stock,Technology,Semiconductors,167.6
+UNP,Union Pacific Corporation,Stock,Industrials,Railroads,177.0
+DE,Deere & Company,Stock,Industrials,Farm & Heavy Construction Machinery,176.4
 VGT,Vanguard Information Tech ETF,ETF,ETF,,167.1
-KLAC,KLA Corporation,Stock,Technology,Semiconductor Equipment & Materials,165.3
-DE,Deere & Company,Stock,Industrials,Farm & Heavy Construction Machinery,164.3
-COP,ConocoPhillips,Stock,Energy,Oil & Gas E&P,160.9
-QCOM,QUALCOMM Incorporated,Stock,Technology,Semiconductors,160.4
-PFE,Pfizer Inc.,Stock,Healthcare,Drug Manufacturers - General,156.2
-SCHW,The Charles Schwab Corporation,Stock,Financial Services,Capital Markets,155.6
-DHR,Danaher Corporation,Stock,Healthcare,Diagnostics & Research,155.0
-TJX,"The TJX Companies, Inc.",Stock,Consumer Cyclical,Apparel Retail,154.2
+ADI,"Analog Devices, Inc.",Stock,Technology,Semiconductors,167.0
+CRM,"Salesforce, Inc.",Stock,Technology,Software - Application,163.1
+PFE,Pfizer Inc.,Stock,Healthcare,Drug Manufacturers - General,162.6
+SCHW,The Charles Schwab Corporation,Stock,Financial Services,Capital Markets,162.3
+COP,ConocoPhillips,Stock,Energy,Oil & Gas E&P,161.7
+DHR,Danaher Corporation,Stock,Healthcare,Diagnostics & Research,161.0
+TJX,"The TJX Companies, Inc.",Stock,Consumer Cyclical,Apparel Retail,158.8
+T,AT&T Inc.,Stock,Communication Services,Telecom Services,156.4
 VWO,Vanguard FTSE Emerging Markets ETF,ETF,ETF,,153.8
-T,AT&T Inc.,Stock,Communication Services,Telecom Services,150.3
-CRM,"Salesforce, Inc.",Stock,Technology,Software - Application,148.7
+ISRG,"Intuitive Surgical, Inc.",Stock,Healthcare,Medical Instruments & Supplies,149.1
 IEMG,iShares Core MSCI Emerging Markets ETF,ETF,ETF,,145.9
+LMT,Lockheed Martin Corporation,Stock,Industrials,Aerospace & Defense,140.0
 AGG,iShares Core U.S. Aggregate Bond ETF,ETF,ETF,,139.9
-ISRG,"Intuitive Surgical, Inc.",Stock,Healthcare,Medical Instruments & Supplies,138.3
+PGR,The Progressive Corporation,Stock,Financial Services,Insurance - Property & Casualty,138.2
+UBER,"Uber Technologies, Inc.",Stock,Technology,Software - Application,136.1
 VIG,Vanguard Div Appreciation ETF,ETF,ETF,,135.7
-PGR,The Progressive Corporation,Stock,Financial Services,Insurance - Property & Casualty,133.7
+VRTX,Vertex Pharmaceuticals Incorporated,Stock,Healthcare,Biotechnology,135.5
+SPGI,S&P Global Inc.,Stock,Financial Services,Financial Data & Stock Exchanges,133.7
+LOW,"Lowe's Companies, Inc.",Stock,Consumer Cyclical,Home Improvement Retail,132.7
+BA,The Boeing Company,Stock,Industrials,Aerospace & Defense,132.5
+APP,AppLovin Corporation,Stock,Communication Services,Advertising Agencies,132.3
 GLD,SPDR Gold Shares,ETF,ETF,,131.0
-VRTX,Vertex Pharmaceuticals Incorporated,Stock,Healthcare,Biotechnology,130.6
-LMT,Lockheed Martin Corporation,Stock,Industrials,Aerospace & Defense,130.6
-UBER,"Uber Technologies, Inc.",Stock,Technology,Software - Application,129.6
-SPGI,S&P Global Inc.,Stock,Financial Services,Financial Data & Stock Exchanges,127.4
-MO,"Altria Group, Inc.",Stock,Consumer Defensive,Tobacco,124.5
+MO,"Altria Group, Inc.",Stock,Consumer Defensive,Tobacco,127.9
+SYK,Stryker Corporation,Stock,Healthcare,Medical Devices,127.3
+MRVL,"Marvell Technology, Inc.",Stock,Technology,Semiconductors,126.5
+ADP,"Automatic Data Processing, Inc.",Stock,Technology,Software - Application,126.1
+SCCO,Southern Copper Corporation,Stock,Basic Materials,Copper,125.4
+BMY,Bristol-Myers Squibb Company,Stock,Healthcare,Drug Manufacturers - General,124.9
 BNDX,Vanguard Total International Bond ETF,ETF,ETF,,124.2
-LOW,"Lowe's Companies, Inc.",Stock,Consumer Cyclical,Home Improvement Retail,123.9
-BA,The Boeing Company,Stock,Industrials,Aerospace & Defense,123.5
-MCK,McKesson Corporation,Stock,Healthcare,Medical Distribution,123.5
+MCK,McKesson Corporation,Stock,Healthcare,Medical Distribution,124.2
+SBUX,Starbucks Corporation,Stock,Consumer Cyclical,Restaurants,124.0
 IJH,iShares Core S&P Mid-Cap ETF,ETF,ETF,,123.2
 SCHD,Schwab US Dividend Equity ETF,ETF,ETF,,121.1
+PLD,"Prologis, Inc.",Stock,Real Estate,REIT - Industrial,120.7
 IWF,iShares Russell 1000 Growth Fund,ETF,ETF,,120.3
-BMY,Bristol-Myers Squibb Company,Stock,Healthcare,Drug Manufacturers - General,120.2
-ADP,"Automatic Data Processing, Inc.",Stock,Technology,Software - Application,119.1
 XLK,State Street Technology Select Sector SPDR ETF,ETF,ETF,,118.7
-SYK,Stryker Corporation,Stock,Healthcare,Medical Devices,118.0
-SBUX,Starbucks Corporation,Stock,Consumer Cyclical,Restaurants,117.6
 SGOV,iShares 0-3 Month Treasury Bond ETF,ETF,ETF,,116.8
-PLD,"Prologis, Inc.",Stock,Real Estate,REIT - Industrial,116.4
-APP,AppLovin Corporation,Stock,Communication Services,Advertising Agencies,115.4
-SCCO,Southern Copper Corporation,Stock,Basic Materials,Copper,114.4
-CME,CME Group Inc.,Stock,Financial Services,Financial Data & Stock Exchanges,110.1
-MRVL,"Marvell Technology, Inc.",Stock,Technology,Semiconductors,110.0
-PH,Parker-Hannifin Corporation,Stock,Industrials,Specialty Industrial Machinery,109.9
-SO,The Southern Company,Stock,Utilities,Utilities - Regulated Electric,108.4
-BKNG,Booking Holdings Inc.,Stock,Consumer Cyclical,Travel Services,107.8
-COF,Capital One Financial Corporation,Stock,Financial Services,Credit Services,107.5
+PH,Parker-Hannifin Corporation,Stock,Industrials,Specialty Industrial Machinery,115.0
+CME,CME Group Inc.,Stock,Financial Services,Financial Data & Stock Exchanges,112.1
+BKNG,Booking Holdings Inc.,Stock,Consumer Cyclical,Travel Services,111.8
+COF,Capital One Financial Corporation,Stock,Financial Services,Credit Services,111.2
+NEM,Newmont Corporation,Stock,Basic Materials,Gold,111.1
+SO,The Southern Company,Stock,Utilities,Utilities - Regulated Electric,110.7
+WDC,Western Digital Corporation,Stock,Technology,Computer Hardware,109.3
+MAR,"Marriott International, Inc.",Stock,Consumer Cyclical,Lodging,108.4
+NET,"Cloudflare, Inc.",Stock,Technology,Software - Infrastructure,106.4
 QQQM,Invesco NASDAQ 100 ETF,ETF,ETF,,106.0
+CVS,CVS Health Corporation,Stock,Healthcare,Healthcare Plans,105.7
 IJR,iShares Core S&P Small-Cap ETF,ETF,ETF,,105.6
-MAR,"Marriott International, Inc.",Stock,Consumer Cyclical,Lodging,104.7
-CVS,CVS Health Corporation,Stock,Healthcare,Healthcare Plans,103.4
+ABNB,"Airbnb, Inc.",Stock,Consumer Cyclical,Travel Services,105.3
+HCA,"HCA Healthcare, Inc.",Stock,Healthcare,Medical Care Facilities,104.6
+MRSH,"Marsh & McLennan Companies, Inc.",Stock,Financial Services,Insurance Brokers,103.7
+DUK,Duke Energy Corporation,Stock,Utilities,Utilities - Regulated Electric,102.9
+REGN,"Regeneron Pharmaceuticals, Inc.",Stock,Healthcare,Biotechnology,102.6
+FTNT,"Fortinet, Inc.",Stock,Technology,Software - Infrastructure,102.5
 VT,Vanguard Total World Stock Index ETF,ETF,ETF,,101.7
-DUK,Duke Energy Corporation,Stock,Utilities,Utilities - Regulated Electric,101.2
 VYM,Vanguard High Dividend Yield ETF,ETF,ETF,,101.0
+BNY,The Bank of New York Mellon Corporation,Stock,Financial Services,Banks - Diversified,100.7
 RSP,Invesco S&P 500 Equal Weight ETF,ETF,ETF,,100.7
-ABNB,"Airbnb, Inc.",Stock,Consumer Cyclical,Travel Services,100.1
-MPC,Marathon Petroleum Corporation,Stock,Energy,Oil & Gas Refining & Marketing,100.0
-HCA,"HCA Healthcare, Inc.",Stock,Healthcare,Medical Care Facilities,99.3
-NET,"Cloudflare, Inc.",Stock,Technology,Software - Infrastructure,98.5
-NEM,Newmont Corporation,Stock,Basic Materials,Gold,98.4
-MRSH,"Marsh & McLennan Companies, Inc.",Stock,Financial Services,Insurance Brokers,98.1
-WDC,Western Digital Corporation,Stock,Technology,Computer Hardware,97.7
-EQIX,"Equinix, Inc.",Stock,Real Estate,REIT - Specialty,95.8
+ICE,"Intercontinental Exchange, Inc.",Stock,Financial Services,Financial Data & Stock Exchanges,99.8
+MMM,3M Company,Stock,Industrials,Conglomerates,98.8
+GD,General Dynamics Corporation,Stock,Industrials,Aerospace & Defense,98.2
+MPC,Marathon Petroleum Corporation,Stock,Energy,Oil & Gas Refining & Marketing,98.0
+WM,"Waste Management, Inc.",Stock,Industrials,Waste Management,98.0
+EQIX,"Equinix, Inc.",Stock,Real Estate,REIT - Specialty,97.5
+SNOW,Snowflake Inc.,Stock,Technology,Software - Application,97.5
+SNDK,Sandisk Corporation,Stock,Technology,Computer Hardware,97.2
+BX,Blackstone Inc.,Stock,Financial Services,Asset Management,96.4
+NOW,"ServiceNow, Inc.",Stock,Technology,Software - Application,96.3
+UPS,"United Parcel Service, Inc.",Stock,Industrials,Integrated Freight & Logistics,95.9
 ITOT,iShares Core S&P Total U.S. Stock Market ETF,ETF,ETF,,95.5
-WM,"Waste Management, Inc.",Stock,Industrials,Waste Management,95.3
-REGN,"Regeneron Pharmaceuticals, Inc.",Stock,Healthcare,Biotechnology,95.2
-BNY,The Bank of New York Mellon Corporation,Stock,Financial Services,Banks - Diversified,95.0
-ICE,"Intercontinental Exchange, Inc.",Stock,Financial Services,Financial Data & Stock Exchanges,95.0
-PSX,Phillips 66,Stock,Energy,Oil & Gas Refining & Marketing,93.4
+CSX,CSX Corporation,Stock,Industrials,Railroads,94.7
+PSX,Phillips 66,Stock,Energy,Oil & Gas Refining & Marketing,94.4
 VEU,Vanguard FTSE All World Ex US ETF,ETF,ETF,,93.2
-VLO,Valero Energy Corporation,Stock,Energy,Oil & Gas Refining & Marketing,93.2
-GD,General Dynamics Corporation,Stock,Industrials,Aerospace & Defense,92.3
-MMM,3M Company,Stock,Industrials,Conglomerates,92.0
-FTNT,"Fortinet, Inc.",Stock,Technology,Software - Infrastructure,91.5
-NOW,"ServiceNow, Inc.",Stock,Technology,Software - Application,90.9
+CMCSA,Comcast Corporation,Stock,Communication Services,Telecom Services,92.6
+MRNA,"Moderna, Inc.",Stock,Healthcare,Biotechnology,92.5
+VLO,Valero Energy Corporation,Stock,Energy,Oil & Gas Refining & Marketing,91.9
+ADBE,Adobe Inc.,Stock,Technology,Software - Application,91.4
+CTAS,Cintas Corporation,Stock,Industrials,Specialty Business Services,90.8
 VXF,Vanguard Extended Market ETF,ETF,ETF,,90.7
-CSX,CSX Corporation,Stock,Industrials,Railroads,90.5
-UPS,"United Parcel Service, Inc.",Stock,Industrials,Integrated Freight & Logistics,90.4
-SNDK,Sandisk Corporation,Stock,Technology,Computer Hardware,90.2
-SNOW,Snowflake Inc.,Stock,Technology,Software - Application,89.9
-CMCSA,Comcast Corporation,Stock,Communication Services,Telecom Services,88.4
+WAT,Waters Corporation,Stock,Healthcare,Diagnostics & Research,90.6
+GLW,Corning Incorporated,Stock,Technology,Electronic Components,90.5
+MSI,"Motorola Solutions, Inc.",Stock,Technology,Communication Equipment,90.1
+EMR,Emerson Electric Co.,Stock,Industrials,Specialty Industrial Machinery,89.0
+PNC,"The PNC Financial Services Group, Inc.",Stock,Financial Services,Banks - Regional,88.4
+SHW,The Sherwin-Williams Company,Stock,Basic Materials,Specialty Chemicals,87.8
 DFAC,U.S. Core Equity 2 Portfolio ETF Class Shares,ETF,ETF,,87.7
-BX,Blackstone Inc.,Stock,Financial Services,Asset Management,87.6
-CTAS,Cintas Corporation,Stock,Industrials,Specialty Business Services,87.4
+PWR,"Quanta Services, Inc.",Stock,Industrials,Engineering & Construction,87.5
+ECL,Ecolab Inc.,Stock,Basic Materials,Specialty Chemicals,87.4
 USB,U.S. Bancorp,Stock,Financial Services,Banks - Regional,87.3
-WAT,Waters Corporation,Stock,Healthcare,Diagnostics & Research,86.6
-MSI,"Motorola Solutions, Inc.",Stock,Technology,Communication Equipment,86.0
-MNST,Monster Beverage Corporation,Stock,Consumer Defensive,Beverages - Non-Alcoholic,85.5
-AMT,American Tower Corporation,Stock,Real Estate,REIT - Specialty,85.4
-ELV,"Elevance Health, Inc.",Stock,Healthcare,Healthcare Plans,85.2
-ADBE,Adobe Inc.,Stock,Technology,Software - Application,84.7
-PNC,"The PNC Financial Services Group, Inc.",Stock,Financial Services,Banks - Regional,84.6
-PWR,"Quanta Services, Inc.",Stock,Industrials,Engineering & Construction,84.2
-MDLZ,"Mondelez International, Inc.",Stock,Consumer Defensive,Confectioners,83.9
-CEG,Constellation Energy Corporation,Stock,Utilities,Utilities - Independent Power Producers,83.5
-HWM,Howmet Aerospace Inc.,Stock,Industrials,Aerospace & Defense,83.2
+HWM,Howmet Aerospace Inc.,Stock,Industrials,Aerospace & Defense,86.5
+MDLZ,"Mondelez International, Inc.",Stock,Consumer Defensive,Confectioners,85.8
+AMT,American Tower Corporation,Stock,Real Estate,REIT - Specialty,85.8
+BAM,Brookfield Asset Management Ltd.,Stock,Financial Services,Asset Management,85.6
+KKR,KKR & Co. Inc.,Stock,Financial Services,Asset Management,85.4
+ELV,"Elevance Health, Inc.",Stock,Healthcare,Healthcare Plans,85.0
+RCL,Royal Caribbean Cruises Ltd.,Stock,Consumer Cyclical,Travel Services,84.3
+MCO,Moody's Corporation,Stock,Financial Services,Financial Data & Stock Exchanges,84.1
+WMB,"The Williams Companies, Inc.",Stock,Energy,Oil & Gas Midstream,83.9
+CEG,Constellation Energy Corporation,Stock,Utilities,Utilities - Independent Power Producers,83.7
+TRV,"The Travelers Companies, Inc.",Stock,Financial Services,Insurance - Property & Casualty,83.5
+CDNS,"Cadence Design Systems, Inc.",Stock,Technology,Software - Application,83.4
+MNST,Monster Beverage Corporation,Stock,Consumer Defensive,Beverages - Non-Alcoholic,83.4
 IWD,iShares Russell 1000 Value Index Fund,ETF,ETF,,83.2
-EMR,Emerson Electric Co.,Stock,Industrials,Specialty Industrial Machinery,82.8
-ECL,Ecolab Inc.,Stock,Basic Materials,Specialty Chemicals,82.7
-SHW,The Sherwin-Williams Company,Stock,Basic Materials,Specialty Chemicals,82.1
-GLW,Corning Incorporated,Stock,Technology,Electronic Components,81.3
-TRV,"The Travelers Companies, Inc.",Stock,Financial Services,Insurance - Property & Casualty,80.6
-MCO,Moody's Corporation,Stock,Financial Services,Financial Data & Stock Exchanges,80.5
-WMB,"The Williams Companies, Inc.",Stock,Energy,Oil & Gas Midstream,80.4
-HLT,Hilton Worldwide Holdings Inc.,Stock,Consumer Cyclical,Lodging,79.3
-RCL,Royal Caribbean Cruises Ltd.,Stock,Consumer Cyclical,Travel Services,79.3
-KKR,KKR & Co. Inc.,Stock,Financial Services,Asset Management,79.0
-MRNA,"Moderna, Inc.",Stock,Healthcare,Biotechnology,78.9
-CL,Colgate-Palmolive Company,Stock,Consumer Defensive,Household & Personal Products,78.5
-BAM,Brookfield Asset Management Ltd.,Stock,Financial Services,Asset Management,78.2
-ITW,Illinois Tool Works Inc.,Stock,Industrials,Specialty Industrial Machinery,77.7
-CDNS,"Cadence Design Systems, Inc.",Stock,Technology,Software - Application,77.3
-EPD,Enterprise Products Partners L.P.,Stock,Energy,Oil & Gas Midstream,77.3
-EOG,"EOG Resources, Inc.",Stock,Energy,Oil & Gas E&P,77.0
+HLT,Hilton Worldwide Holdings Inc.,Stock,Consumer Cyclical,Lodging,82.3
+ITW,Illinois Tool Works Inc.,Stock,Industrials,Specialty Industrial Machinery,80.8
+SNPS,"Synopsys, Inc.",Stock,Technology,Software - Infrastructure,80.5
+NOC,Northrop Grumman Corporation,Stock,Industrials,Aerospace & Defense,79.8
+CL,Colgate-Palmolive Company,Stock,Consumer Defensive,Household & Personal Products,79.3
+EPD,Enterprise Products Partners L.P.,Stock,Energy,Oil & Gas Midstream,78.2
+TGT,Target Corporation,Stock,Consumer Defensive,Discount Stores,77.9
+ORLY,"O'Reilly Automotive, Inc.",Stock,Consumer Cyclical,Auto Parts,77.2
+RSG,"Republic Services, Inc.",Stock,Industrials,Waste Management,77.2
+EOG,"EOG Resources, Inc.",Stock,Energy,Oil & Gas E&P,77.1
 EFA,iShares MSCI EAFE ETF,ETF,ETF,,76.6
-SNPS,"Synopsys, Inc.",Stock,Technology,Software - Infrastructure,75.9
-NOC,Northrop Grumman Corporation,Stock,Industrials,Aerospace & Defense,75.9
+SPG,"Simon Property Group, Inc.",Stock,Real Estate,REIT - Retail,75.9
 IWM,iShares Russell 2000 Index Fund,ETF,ETF,,75.5
-RSG,"Republic Services, Inc.",Stock,Industrials,Waste Management,75.1
-TGT,Target Corporation,Stock,Consumer Defensive,Discount Stores,75.1
+AJG,Arthur J. Gallagher & Co.,Stock,Financial Services,Insurance Brokers,75.0
 VV,Vanguard Morningstar Large-Cap ETF,ETF,ETF,,74.9
 VTIP,Vanguard Short-Term Inflation-Protected Securities Index Fund ETF Shares,ETF,ETF,,74.7
 IVW,iShares S&P 500 Growth ETF,ETF,ETF,,74.7
-ORLY,"O'Reilly Automotive, Inc.",Stock,Consumer Cyclical,Auto Parts,74.3
+NSC,Norfolk Southern Corporation,Stock,Industrials,Railroads,73.5
+DASH,"DoorDash, Inc.",Stock,Consumer Cyclical,Internet Retail,73.2
 SCHX,Schwab U.S. Large-Cap ETF,ETF,ETF,,73.2
-INTU,Intuit Inc.,Stock,Technology,Software - Application,72.3
-SPG,"Simon Property Group, Inc.",Stock,Real Estate,REIT - Retail,72.3
-AJG,Arthur J. Gallagher & Co.,Stock,Financial Services,Insurance Brokers,71.6
-CI,The Cigna Group,Stock,Healthcare,Healthcare Plans,71.4
-FDX,FedEx Corporation,Stock,Industrials,Integrated Freight & Logistics,71.2
+SLB,SLB N.V.,Stock,Energy,Oil & Gas Equipment & Services,73.2
+FDX,FedEx Corporation,Stock,Industrials,Integrated Freight & Logistics,73.0
+FCX,Freeport-McMoRan Inc.,Stock,Basic Materials,Copper,72.9
+APO,"Apollo Global Management, Inc.",Stock,Financial Services,Asset Management,72.6
+HON,Honeywell International Inc.,Stock,Industrials,Conglomerates,72.5
+GM,General Motors Company,Stock,Consumer Cyclical,Auto Manufacturers,71.9
+CI,The Cigna Group,Stock,Healthcare,Healthcare Plans,71.7
+INTU,Intuit Inc.,Stock,Technology,Software - Application,71.6
+ROST,"Ross Stores, Inc.",Stock,Consumer Cyclical,Apparel Retail,71.6
+KMI,"Kinder Morgan, Inc.",Stock,Energy,Oil & Gas Midstream,71.4
+APD,"Air Products and Chemicals, Inc.",Stock,Basic Materials,Specialty Chemicals,71.1
 BSV,Vanguard Short-Term Bond ETF,ETF,ETF,,71.1
 VCIT,Vanguard Intermediate-Term Corporate Bond ETF,ETF,ETF,,70.8
-CVNA,Carvana Co.,Stock,Consumer Cyclical,Auto & Truck Dealerships,70.4
-NSC,Norfolk Southern Corporation,Stock,Industrials,Railroads,69.9
+AEP,"American Electric Power Company, Inc.",Stock,Utilities,Utilities - Regulated Electric,69.5
 VNQ,Vanguard Real Estate ETF,ETF,ETF,,69.5
-ROST,"Ross Stores, Inc.",Stock,Consumer Cyclical,Apparel Retail,68.2
-AEP,"American Electric Power Company, Inc.",Stock,Utilities,Utilities - Regulated Electric,68.1
+VRT,Vertiv Holdings Co,Stock,Industrials,Electrical Equipment & Parts,68.8
 SCHF,Schwab International Equity ETF,ETF,ETF,,67.7
-SLB,SLB N.V.,Stock,Energy,Oil & Gas Equipment & Services,67.7
-KMI,"Kinder Morgan, Inc.",Stock,Energy,Oil & Gas Midstream,67.6
-HON,Honeywell International Inc.,Stock,Industrials,Conglomerates,67.5
+COR,"Cencora, Inc.",Stock,Healthcare,Medical Distribution,67.5
+ALL,The Allstate Corporation,Stock,Financial Services,Insurance - Property & Casualty,67.4
+KMB,Kimberly-Clark Corporation,Stock,Consumer Defensive,Household & Personal Products,67.0
+GWW,"W.W. Grainger, Inc.",Stock,Industrials,Industrial Distribution,67.0
 VBR,Vanguard Morningstar Small-Cap Value ETF,ETF,ETF,,67.0
-DASH,"DoorDash, Inc.",Stock,Consumer Cyclical,Internet Retail,66.5
-GM,General Motors Company,Stock,Consumer Cyclical,Auto Manufacturers,66.4
 SMH,VanEck Semiconductor ETF,ETF,ETF,,66.4
-APD,"Air Products and Chemicals, Inc.",Stock,Basic Materials,Specialty Chemicals,66.2
-ALL,The Allstate Corporation,Stock,Financial Services,Insurance - Property & Casualty,66.1
-FCX,Freeport-McMoRan Inc.,Stock,Basic Materials,Copper,66.0
-APO,"Apollo Global Management, Inc.",Stock,Financial Services,Asset Management,65.6
-KMB,Kimberly-Clark Corporation,Stock,Consumer Defensive,Household & Personal Products,65.3
-COR,"Cencora, Inc.",Stock,Healthcare,Medical Distribution,64.7
-ET,Energy Transfer LP,Stock,Energy,Oil & Gas Midstream,64.1
-VRT,Vertiv Holdings Co,Stock,Industrials,Electrical Equipment & Parts,64.0
-GWW,"W.W. Grainger, Inc.",Stock,Industrials,Industrial Distribution,63.5
-CAH,"Cardinal Health, Inc.",Stock,Healthcare,Medical Distribution,63.1
+BSX,Boston Scientific Corporation,Stock,Healthcare,Medical Devices,65.6
+CAH,"Cardinal Health, Inc.",Stock,Healthcare,Medical Distribution,65.4
+ET,Energy Transfer LP,Stock,Energy,Oil & Gas Midstream,65.3
+TDG,TransDigm Group Incorporated,Stock,Industrials,Aerospace & Defense,64.2
+MET,"MetLife, Inc.",Stock,Financial Services,Insurance - Life,63.5
+PSA,Public Storage,Stock,Real Estate,REIT - Industrial,63.2
+AFL,Aflac Incorporated,Stock,Financial Services,Insurance - Life,63.0
 IBIT,iShares Bitcoin Trust ETF,ETF,ETF,,62.3
+LNG,"Cheniere Energy, Inc.",Stock,Energy,Oil & Gas Midstream,62.3
+MPWR,"Monolithic Power Systems, Inc.",Stock,Technology,Semiconductors,61.7
 SCHG,Schwab U.S. Large-Cap Growth ETF,ETF,ETF,,61.7
-AFL,Aflac Incorporated,Stock,Financial Services,Insurance - Life,61.5
 DLR,"Digital Realty Trust, Inc.",Stock,Real Estate,REIT - Specialty,61.5
-TDG,TransDigm Group Incorporated,Stock,Industrials,Aerospace & Defense,61.2
-BSX,Boston Scientific Corporation,Stock,Healthcare,Medical Devices,60.8
-PSA,Public Storage,Stock,Real Estate,REIT - Industrial,60.8
+FAST,Fastenal Company,Stock,Industrials,Industrial Distribution,61.3
+HOOD,"Robinhood Markets, Inc.",Stock,Financial Services,Capital Markets,61.2
+EW,Edwards Lifesciences Corporation,Stock,Healthcare,Medical Devices,61.0
+NDAQ,"Nasdaq, Inc.",Stock,Financial Services,Financial Data & Stock Exchanges,60.6
 URI,"United Rentals, Inc.",Stock,Industrials,Rental & Leasing Services,60.3
-LNG,"Cheniere Energy, Inc.",Stock,Energy,Oil & Gas Midstream,60.2
-MET,"MetLife, Inc.",Stock,Financial Services,Insurance - Life,60.1
-TRGP,Targa Resources Corp.,Stock,Energy,Oil & Gas Midstream,59.7
-EW,Edwards Lifesciences Corporation,Stock,Healthcare,Medical Devices,58.6
-D,"Dominion Energy, Inc.",Stock,Utilities,Utilities - Regulated Electric,58.3
-FAST,Fastenal Company,Stock,Industrials,Industrial Distribution,58.1
+TRGP,Targa Resources Corp.,Stock,Energy,Oil & Gas Midstream,60.2
+DDOG,"Datadog, Inc.",Stock,Technology,Software - Application,59.8
+D,"Dominion Energy, Inc.",Stock,Utilities,Utilities - Regulated Electric,59.8
+BDX,"Becton, Dickinson and Company",Stock,Healthcare,Medical Instruments & Supplies,59.5
+CMI,Cummins Inc.,Stock,Industrials,Specialty Industrial Machinery,59.1
 IAU,iShares Gold Trust Shares,ETF,ETF,,58.1
 IWR,iShares Russell Mid-Cap ETF,ETF,ETF,,58.1
-BDX,"Becton, Dickinson and Company",Stock,Healthcare,Medical Instruments & Supplies,58.0
-NDAQ,"Nasdaq, Inc.",Stock,Financial Services,Financial Data & Stock Exchanges,57.1
-DDOG,"Datadog, Inc.",Stock,Technology,Software - Application,56.8
+TFC,Truist Financial Corporation,Stock,Financial Services,Banks - Regional,58.1
+PCAR,PACCAR Inc,Stock,Industrials,Farm & Heavy Construction Machinery,57.9
+NUE,Nucor Corporation,Stock,Basic Materials,Steel,57.8
+O,Realty Income Corporation,Stock,Real Estate,REIT - Retail,57.5
+MPLX,MPLX LP,Stock,Energy,Oil & Gas Midstream,57.3
 IXUS,iShares Core MSCI Total International Stock ETF,ETF,ETF,,56.8
+IDXX,"IDEXX Laboratories, Inc.",Stock,Healthcare,Diagnostics & Research,56.7
 VTEB,Vanguard Tax-Exempt Bond ETF,ETF,ETF,,56.7
-MPLX,MPLX LP,Stock,Energy,Oil & Gas Midstream,56.5
-HOOD,"Robinhood Markets, Inc.",Stock,Financial Services,Capital Markets,56.0
-MPWR,"Monolithic Power Systems, Inc.",Stock,Technology,Semiconductors,55.7
-CMI,Cummins Inc.,Stock,Industrials,Specialty Industrial Machinery,55.3
-O,Realty Income Corporation,Stock,Real Estate,REIT - Retail,55.2
-TFC,Truist Financial Corporation,Stock,Financial Services,Banks - Regional,54.9
+HPE,Hewlett Packard Enterprise Company,Stock,Technology,Communication Equipment,56.3
+DAL,"Delta Air Lines, Inc.",Stock,Industrials,Airlines,55.8
+NKE,"NIKE, Inc.",Stock,Consumer Cyclical,Footwear & Accessories,55.4
+OKE,"ONEOK, Inc.",Stock,Energy,Oil & Gas Midstream,55.3
+AZO,"AutoZone, Inc.",Stock,Consumer Cyclical,Auto Parts,54.7
 MUB,iShares National Muni Bond ETF,ETF,ETF,,54.4
-HPE,Hewlett Packard Enterprise Company,Stock,Technology,Communication Equipment,54.3
+OXY,Occidental Petroleum Corporation,Stock,Energy,Oil & Gas E&P,54.2
 SPYG,State Street SPDR Portfolio S&P 500 Growth ETF,ETF,ETF,,54.0
-NUE,Nucor Corporation,Stock,Basic Materials,Steel,53.9
-OXY,Occidental Petroleum Corporation,Stock,Energy,Oil & Gas E&P,53.9
-PCAR,PACCAR Inc,Stock,Industrials,Farm & Heavy Construction Machinery,53.8
 XLF,State Street Financial Select Sector SPDR ETF,ETF,ETF,,53.6
-IDXX,"IDEXX Laboratories, Inc.",Stock,Healthcare,Diagnostics & Research,53.3
-OKE,"ONEOK, Inc.",Stock,Energy,Oil & Gas Midstream,53.2
+HONA,Honeywell Aerospace Inc.,Stock,Industrials,Aerospace & Defense,53.1
 VCSH,Vanguard Short-Term Corporate Bond ETF,ETF,ETF,,52.9
 VONG,Vanguard Russell 1000 Growth ETF,ETF,ETF,,52.8
-DAL,"Delta Air Lines, Inc.",Stock,Industrials,Airlines,52.6
-AZO,"AutoZone, Inc.",Stock,Consumer Cyclical,Auto Parts,52.4
+AME,"AMETEK, Inc.",Stock,Industrials,Specialty Industrial Machinery,52.8
+ADSK,"Autodesk, Inc.",Stock,Technology,Software - Application,52.4
+XEL,Xcel Energy Inc.,Stock,Utilities,Utilities - Regulated Electric,52.3
 BIV,Vanguard Intermediate-Term Bond ETF,ETF,ETF,,51.8
-ADSK,"Autodesk, Inc.",Stock,Technology,Software - Application,51.1
-AME,"AMETEK, Inc.",Stock,Industrials,Specialty Industrial Machinery,51.1
-XEL,Xcel Energy Inc.,Stock,Utilities,Utilities - Regulated Electric,50.9
-EBAY,eBay Inc.,Stock,Consumer Cyclical,Internet Retail,50.7
+SRE,Sempra,Stock,Utilities,Utilities - Diversified,51.7
+ETR,Entergy Corporation,Stock,Utilities,Utilities - Regulated Electric,51.6
+FANG,"Diamondback Energy, Inc.",Stock,Energy,Oil & Gas E&P,50.9
+VMRK,Vivmark Residential,Stock,Real Estate,REIT - Residential,50.8
+A,"Agilent Technologies, Inc.",Stock,Healthcare,Diagnostics & Research,50.7
+FERG,Ferguson Enterprises Inc.,Stock,Industrials,Industrial Distribution,50.7
 IVE,iShares S&P 500 Value ETF,ETF,ETF,,50.7
+KDP,Keurig Dr Pepper Inc.,Stock,Consumer Defensive,Beverages - Non-Alcoholic,50.6
+CVNA,Carvana Co.,Stock,Consumer Cyclical,Auto & Truck Dealerships,50.6
 IUSB,iShares Core Universal USD Bond ETF,ETF,ETF,,50.2
