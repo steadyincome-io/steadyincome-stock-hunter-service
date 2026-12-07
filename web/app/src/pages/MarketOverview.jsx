@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Layout from "../components/Layout";
 import { useDatabase } from "../lib/useDatabase";
@@ -8,9 +8,20 @@ import { fmtMarketCapB, fmtNum, fmtPct, changeColorClass, riskLevelChip, verdict
 const RISK_COLORS = { low: "#10b981", high: "#ef4444", distress: "#7f1d1d", unscored: "#c6c6cd" };
 const RISK_LABELS = { low: "Low Risk", high: "Elevated Risk", distress: "Distress Zone", unscored: "Unscored" };
 
+// Section B regime labels (from market_regime.regime).
+function regimeChip(regime) {
+  if (!regime) return { label: "No snapshot", cls: "text-on-surface-variant bg-outline-variant/20" };
+  const r = String(regime).toLowerCase();
+  if (r === "risk_on") return { label: "Risk-on", cls: "text-[#16a34a] bg-[#16a34a]/10" };
+  if (r === "neutral") return { label: "Neutral", cls: "text-[#2563eb] bg-[#2563eb]/10" };
+  if (r === "fragile") return { label: "Fragile", cls: "text-[#d97706] bg-[#d97706]/10" };
+  return { label: "Stress", cls: "text-danger bg-danger/10" };
+}
+
 export default function MarketOverview() {
-  const { db, loading, error, queryOne, query } = useDatabase();
+  const { db, loading, error, queryOne, query, hasTable } = useDatabase();
   const navigate = useNavigate();
+  const [tableTab, setTableTab] = useState("snapshot");
 
   const stats = useMemo(() => {
     if (!db) return null;
@@ -20,18 +31,23 @@ export default function MarketOverview() {
     const drawdown = queryOne(QUERIES.avgMarketDrawdown) || {};
     const risk = query(QUERIES.riskDistribution) || [];
     const universe = query(QUERIES.universeTable) || [];
-    return { counts, cap, quality, drawdown, risk, universe };
+    const averageDailyMove = query(QUERIES.averageDailyMoveTable) || [];
+    const hasRegime = hasTable("market_regime");
+    const regime = hasRegime ? queryOne(QUERIES.marketRegime) : null;
+    const regimeHistory = hasRegime ? query(QUERIES.marketRegimeHistory, [12]) || [] : [];
+    return { counts, cap, quality, drawdown, risk, universe, averageDailyMove, regime, regimeHistory };
   }, [db]);
 
   if (loading) return <Layout title="Market Overview"><p className="text-on-surface-variant">Loading database...</p></Layout>;
   if (error) return <Layout title="Market Overview"><p className="text-danger">Failed to load database: {error.message}</p></Layout>;
 
-  const { counts, cap, quality, drawdown, risk, universe } = stats;
+  const { counts, cap, quality, drawdown, risk, universe, averageDailyMove, regime, regimeHistory } = stats;
   const riskTotal = risk.reduce((s, r) => s + r.n, 0) || 1;
+  const rcRegime = regimeChip(regime?.regime);
 
   return (
     <Layout title="Market Overview">
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         <StatCard
           label="Total Tickers"
           icon="list_alt"
@@ -62,64 +78,134 @@ export default function MarketOverview() {
           value={drawdown.avg_dd != null ? fmtPct(drawdown.avg_dd, 1) : "--"}
           sub={<span className="text-outline">{drawdown.n ?? 0} scored</span>}
         />
+        <StatCard
+          label="Market Regime"
+          icon="shield"
+          value={rcRegime.label}
+          sub={
+            <span className="text-outline">
+              Exposure x{regime?.exposure_multiplier != null ? fmtNum(regime.exposure_multiplier, 2) : "--"}
+              {regime?.as_of_date ? ` · ${regime.as_of_date}` : ""}
+            </span>
+          }
+        />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <div className="xl:col-span-9 bg-surface border border-outline-variant rounded-xl overflow-hidden flex flex-col h-[600px]">
-          <div className="p-4 border-b border-outline-variant flex justify-between items-center bg-surface-bright shrink-0">
-            <h3 className="text-headline-sm text-on-surface m-0">Universe &amp; Daily Snapshot</h3>
+      <div className="bg-surface border border-outline-variant rounded-xl overflow-hidden">
+        <div className="p-4 border-b border-outline-variant bg-surface-bright flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h3 className="text-headline-sm text-on-surface m-0">B — Market Regime</h3>
+            <p className="text-body-sm text-on-surface-variant mt-1">
+              One snapshot per pipeline run. State variables for fragility, not a crash forecast.
+            </p>
           </div>
-          <div className="flex-1 overflow-auto">
-            <table className="w-full text-left border-collapse min-w-[800px]">
-              <thead className="sticky top-0 bg-surface-bright shadow-[0_1px_0_#c6c6cd] z-10">
+          <div className="flex items-center gap-3">
+            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${rcRegime.cls}`}>
+              {rcRegime.label}
+            </span>
+            <span className="text-label-mono text-outline">
+              exposure multiplier{" "}
+              <span className="text-on-surface">
+                x{regime?.exposure_multiplier != null ? fmtNum(regime.exposure_multiplier, 2) : "--"}
+              </span>
+            </span>
+          </div>
+        </div>
+        {regime ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-outline-variant/50">
+            <div className="p-4 grid grid-cols-2 gap-3">
+              {[
+                ["VIX", regime.vix != null ? fmtNum(regime.vix, 2) : "--"],
+                ["VIX3M", regime.vix3m != null ? fmtNum(regime.vix3m, 2) : "--"],
+                ["VIX9D", regime.vix9d != null ? fmtNum(regime.vix9d, 2) : "--"],
+                ["VIX term slope", regime.vix_term_slope != null ? fmtNum(regime.vix_term_slope, 3) : "--"],
+              ].map(([label, value]) => (
+                <Metric key={label} label={label} value={value} />
+              ))}
+            </div>
+            <div className="p-4 grid grid-cols-2 gap-3">
+              {[
+                ["HY OAS", regime.hy_oas_bp != null ? `${fmtNum(regime.hy_oas_bp, 0)} bp` : "--"],
+                ["IG OAS", regime.ig_oas_bp != null ? `${fmtNum(regime.ig_oas_bp, 0)} bp` : "--"],
+                ["10y-2y curve", regime.yield_curve_10y2y_bp != null ? `${fmtNum(regime.yield_curve_10y2y_bp, 0)} bp` : "--"],
+                ["SPX vs 200-DMA", fmtPct(regime.spx_vs_200dma_pct)],
+              ].map(([label, value]) => (
+                <Metric key={label} label={label} value={value} />
+              ))}
+            </div>
+            <div className="p-4 grid grid-cols-2 gap-3">
+              {[
+                ["Breadth > 200-DMA", regime.breadth_pct_above_200dma != null ? `${fmtNum(regime.breadth_pct_above_200dma, 1)}%` : "--"],
+                ["As of", regime.as_of_date ?? "--"],
+                ["Run", regime.run_id ?? "--"],
+                ["Updated", regime.updated_at ?? "--"],
+              ].map(([label, value]) => (
+                <Metric key={label} label={label} value={value} />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="p-4 text-body-sm text-on-surface-variant">
+            No regime snapshot yet. It is written by the pipeline once the database has been migrated.
+          </p>
+        )}
+        {regimeHistory.length > 1 && (
+          <div className="border-t border-outline-variant/50 max-h-[240px] overflow-auto">
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 bg-surface-bright">
                 <tr>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Ticker</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Name</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Sector</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Price</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">1D Change</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Dividend Yield</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-center">Price Decay</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-center">Quality</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-center">Risk Level</th>
-                  <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Verdict</th>
+                  {["Date", "Regime", "Exposure", "VIX", "HY OAS", "Breadth", "SPX vs 200-DMA"].map((label, i) => (
+                    <th key={label} className={`py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap ${i >= 2 ? "text-right" : ""}`}>
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-outline-variant/50 text-data-tabular bg-surface">
-                {universe.map((row) => {
-                  const rc = riskLevelChip(row.distress_risk_level);
-                  const vc = verdictChip(row.investment_verdict);
+              <tbody className="divide-y divide-outline-variant/50 text-data-tabular">
+                {regimeHistory.map((row) => {
+                  const chip = regimeChip(row.regime);
                   return (
-                    <tr
-                      key={row.ticker}
-                      className="hover:bg-surface-container-low transition-colors cursor-pointer"
-                      onClick={() => navigate(`/analysis/${row.ticker}`)}
-                    >
-                      <td className="py-cell-padding-y px-cell-padding-x font-bold text-on-surface">{row.ticker}</td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-body-md text-on-surface truncate max-w-[150px]">{row.name}</td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.sector || "--"}</td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums">{row.price != null ? `$${Number(row.price).toFixed(2)}` : "--"}</td>
-                      <td className={`py-cell-padding-y px-cell-padding-x text-right tabular-nums ${changeColorClass(row.price_change_1d)}`}>{fmtPct(row.price_change_1d)}</td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums">{fmtPct(row.dividend_yield_pct, 2)}</td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-center">
-                        {row.price_decay == null ? (
-                          <span className="text-on-surface-variant">--</span>
-                        ) : (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${row.price_decay ? "bg-danger/10 text-danger" : "bg-success/10 text-success"}`}>
-                            {row.price_decay ? "Yes" : "No"}
-                          </span>
-                        )}
+                    <tr key={row.as_of_date}>
+                      <td className="py-cell-padding-y px-cell-padding-x text-on-surface">{row.as_of_date}</td>
+                      <td className="py-cell-padding-y px-cell-padding-x">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${chip.cls}`}>{chip.label}</span>
                       </td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-center text-on-surface tabular-nums">{row.quality_score != null ? fmtNum(row.quality_score, 1) : "--"}</td>
-                      <td className="py-cell-padding-y px-cell-padding-x text-center">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${rc.cls}`}>{rc.label}</span>
-                      </td>
-                      <td className={`py-cell-padding-y px-cell-padding-x text-body-sm font-medium ${vc.cls}`}>{vc.label}</td>
+                      <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{row.exposure_multiplier != null ? `x${fmtNum(row.exposure_multiplier, 2)}` : "--"}</td>
+                      <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{row.vix != null ? fmtNum(row.vix, 2) : "--"}</td>
+                      <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{row.hy_oas_bp != null ? `${fmtNum(row.hy_oas_bp, 0)} bp` : "--"}</td>
+                      <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{row.breadth_pct_above_200dma != null ? `${fmtNum(row.breadth_pct_above_200dma, 1)}%` : "--"}</td>
+                      <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{fmtPct(row.spx_vs_200dma_pct)}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div className="xl:col-span-9 bg-surface border border-outline-variant rounded-xl overflow-hidden flex flex-col h-[600px]">
+          <div className="p-4 border-b border-outline-variant bg-surface-bright shrink-0">
+            <div className="flex justify-between items-center">
+              <h3 className="text-headline-sm text-on-surface m-0">
+                {tableTab === "snapshot" ? "Universe & Daily Snapshot" : "Average Daily Move"}
+              </h3>
+              <span className="text-label-mono text-outline">
+                {tableTab === "snapshot" ? `${universe.length} active tickers` : `${averageDailyMove.length} active stocks`}
+              </span>
+            </div>
+            <div className="flex gap-1 mt-3" role="tablist" aria-label="Universe table views">
+              <TableTab active={tableTab === "snapshot"} onClick={() => setTableTab("snapshot")}>Daily Snapshot</TableTab>
+              <TableTab active={tableTab === "movement"} onClick={() => setTableTab("movement")}>Average Daily Move</TableTab>
+            </div>
+          </div>
+          <div className="flex-1 overflow-auto">
+            {tableTab === "snapshot" ? (
+              <SnapshotTable rows={universe} navigate={navigate} />
+            ) : (
+              <MovementTable rows={averageDailyMove} navigate={navigate} />
+            )}
           </div>
         </div>
 
@@ -159,6 +245,90 @@ export default function MarketOverview() {
         <div>{universe.length} active tickers loaded</div>
       </footer>
     </Layout>
+  );
+}
+
+function TableTab({ active, onClick, children }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`px-3 py-1.5 rounded-md text-label-mono transition-colors ${active ? "bg-primary text-on-primary" : "text-on-surface-variant hover:bg-surface-container"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SnapshotTable({ rows, navigate }) {
+  return (
+    <table className="w-full text-left border-collapse min-w-[800px]">
+      <thead className="sticky top-0 bg-surface-bright shadow-[0_1px_0_#c6c6cd] z-10">
+        <tr>
+          {['Ticker', 'Name', 'Sector', 'Price', '1D Change', 'Dividend Yield', 'Price Decay', 'Quality', 'Risk Level', 'Verdict'].map((label, index) => (
+            <th key={label} className={`py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap ${index >= 3 && index <= 5 ? "text-right" : index >= 6 && index <= 8 ? "text-center" : ""}`}>{label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-outline-variant/50 text-data-tabular bg-surface">
+        {rows.map((row) => {
+          const rc = riskLevelChip(row.distress_risk_level);
+          const vc = verdictChip(row.investment_verdict);
+          return (
+            <tr key={row.ticker} className="hover:bg-surface-container-low transition-colors cursor-pointer" onClick={() => navigate(`/analysis/${row.ticker}`)}>
+              <td className="py-cell-padding-y px-cell-padding-x font-bold text-on-surface">{row.ticker}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-md text-on-surface truncate max-w-[150px]">{row.name}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.sector || "--"}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums">{row.price != null ? `$${Number(row.price).toFixed(2)}` : "--"}</td>
+              <td className={`py-cell-padding-y px-cell-padding-x text-right tabular-nums ${changeColorClass(row.price_change_1d)}`}>{fmtPct(row.price_change_1d)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums">{fmtPct(row.dividend_yield_pct, 2)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-center">{row.price_decay == null ? <span className="text-on-surface-variant">--</span> : <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${row.price_decay ? "bg-danger/10 text-danger" : "bg-success/10 text-success"}`}>{row.price_decay ? "Yes" : "No"}</span>}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-center text-on-surface tabular-nums">{row.quality_score != null ? fmtNum(row.quality_score, 1) : "--"}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-center"><span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${rc.cls}`}>{rc.label}</span></td>
+              <td className={`py-cell-padding-y px-cell-padding-x text-body-sm font-medium ${vc.cls}`}>{vc.label}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function MovementTable({ rows, navigate }) {
+  return (
+    <table className="w-full text-left border-collapse min-w-[700px]">
+      <thead className="sticky top-0 bg-surface-bright shadow-[0_1px_0_#c6c6cd] z-10">
+        <tr>
+          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Ticker</th>
+          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Name</th>
+          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Sector</th>
+          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Avg Daily Move</th>
+          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Price Observations</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-outline-variant/50 text-data-tabular bg-surface">
+        {rows.map((row) => (
+          <tr key={row.ticker} className="hover:bg-surface-container-low transition-colors cursor-pointer" onClick={() => navigate(`/analysis/${row.ticker}`)}>
+            <td className="py-cell-padding-y px-cell-padding-x font-bold text-on-surface">{row.ticker}</td>
+            <td className="py-cell-padding-y px-cell-padding-x text-body-md text-on-surface truncate max-w-[240px]">{row.name}</td>
+            <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.sector || "--"}</td>
+            <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums font-medium">{row.avg_daily_move_pct != null ? `${Number(row.avg_daily_move_pct).toFixed(3)}%` : "--"}</td>
+            <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface-variant tabular-nums">{row.observation_days ?? "--"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Metric({ label, value }) {
+  return (
+    <div>
+      <div className="text-label-mono text-on-surface-variant uppercase">{label}</div>
+      <div className="text-body-lg text-on-surface tabular-nums">{value}</div>
+    </div>
   );
 }
 

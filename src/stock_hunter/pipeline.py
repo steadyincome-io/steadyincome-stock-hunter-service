@@ -15,6 +15,12 @@ from .issuer_nav_worker import sync_issuer_nav_history
 from .yfinance_throttle import throttle_yfinance
 from .drawdown_analytics import compute_and_store_drawdowns, drawdown_opportunity_score
 from .distress_analytics import compute_distress, store_distress_score
+from .market_regime import compute_market_regime, store_market_regime
+from .downside_signals import (
+    compute_downside_signals,
+    store_downside_signals,
+    get_benchmark_3m_return,
+)
 from .dcf_valuation import compute_dcf_fair_value, compute_base_growth_rate
 from .scoring import (
     compute_insider_sentiment_score,
@@ -556,6 +562,8 @@ def run_pipeline(db_path=DB_NAME, skip_form4=False, reset_financials=False, resu
     # Step 3 & 4: Market Data & Drawdown Engine
     step("Step 4/5: fetching live market data and computing scores")
     total_tickers = len(tickers)
+    downside_scored = 0
+    downside_benchmark_3m = get_benchmark_3m_return() if yf is not None else None
 
     if yf is None:
         warning("yfinance is unavailable; skipping live market refresh for this run")
@@ -848,7 +856,24 @@ def run_pipeline(db_path=DB_NAME, skip_form4=False, reset_financials=False, resu
                     ) VALUES ({placeholders})
                 """
                 cursor.execute(insert_sql, snapshot_values)
-                
+
+                # ---- Section C: per-stock downside triggers (stocks only) ----
+                # Cheap technicals/insider/short-interest run for every stock;
+                # estimate revisions add one best-effort yfinance call and are
+                # gated by DOWNSIDE_ENABLE_REVISIONS.
+                if asset_type == 'Stock':
+                    try:
+                        downside_result = compute_downside_signals(
+                            cursor, ticker,
+                            stock_info=stock_info,
+                            yf_stock=stock,
+                            benchmark_3m_return=downside_benchmark_3m,
+                        )
+                        store_downside_signals(cursor, downside_result)
+                        downside_scored += 1
+                    except Exception as exc:
+                        warning(f"{ticker}: downside-signals step failed: {exc}")
+
                 processed_count += 1
                 ticker_done(
                     ticker,
@@ -865,6 +890,16 @@ def run_pipeline(db_path=DB_NAME, skip_form4=False, reset_financials=False, resu
                     50 + (40 * index / max(total_tickers, 1)),
                     f"Phase 4/5: market data/scoring | Ticker {index}/{total_tickers}: {ticker} errored",
                 )
+
+    # Step 4f: market-wide regime (Section B). Computed after the loop so the
+    # breadth query sees this run's freshly-written price_history rows.
+    step("Step 4f/5: computing market-wide regime (Section B)")
+    regime_result = None
+    try:
+        regime_result = compute_market_regime(cursor, run_id=run_id)
+        store_market_regime(cursor, regime_result)
+    except Exception as e:
+        error(f"Market regime step failed: {e}")
 
     conn.commit()
     progress(95, "Phase 4/5: market data/scoring complete")
@@ -909,6 +944,9 @@ def run_pipeline(db_path=DB_NAME, skip_form4=False, reset_financials=False, resu
         "financial_reports_10k_10q": financial_reports_count,
         "etf_reports_nport_ncen": etf_reports_count,
         "eight_k_debt_events": eightk_events_count,
+        "downside_scored": downside_scored,
+        "market_regime": (regime_result or {}).get("regime"),
+        "exposure_multiplier": (regime_result or {}).get("exposure_multiplier"),
         "duration_seconds": duration,
         "completed_at": now_str
     }

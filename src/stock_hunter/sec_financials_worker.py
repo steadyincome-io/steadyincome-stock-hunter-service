@@ -114,13 +114,21 @@ def _decode_fact_value(value):
     return value
 
 
-def _pick_fact_value(facts, tag_list, as_of_date=None, units=None):
+def _pick_fact_value(facts, tag_list, as_of_date=None, units=None, annual=False):
     """Pick the freshest reported value for a business concept across every
     candidate XBRL tag name, rather than the first tag that has any data at
     all. Companies periodically rename/retire us-gaap concepts (e.g. Apple
     moved dividends from PaymentsOfDividendsCommonStock to PaymentsOfDividends
     around 2018); the old tag can still resolve to an ancient-but-valid
     value that would otherwise silently win just for appearing first.
+
+    ``annual`` selects full-fiscal-year duration facts (340-386 days) when
+    the target filing is a 10-K. Without it, the latest fact sharing a fiscal
+    period end can be the fourth-quarter flow instead of the annual total
+    (the annual and Q4 facts both end on the same date), which silently
+    produces quarter-sized revenue/operating income on a 10-K row -- fatal
+    for any annual ratio. Balance-sheet concepts have no start date and are
+    left untouched.
     """
     if not facts or "facts" not in facts:
         return None
@@ -152,6 +160,12 @@ def _pick_fact_value(facts, tag_list, as_of_date=None, units=None):
                 df["end"] = pd.to_datetime(df["end"], errors="coerce")
             if "filed" in df.columns:
                 df["filed"] = pd.to_datetime(df["filed"], errors="coerce")
+            if annual and "start" in df.columns and "end" in df.columns:
+                starts = pd.to_datetime(df["start"], errors="coerce")
+                durations = (df["end"] - starts).dt.days
+                annual_mask = durations.between(340, 386)
+                if annual_mask.any():
+                    df = df[annual_mask]
             if cutoff is not None:
                 if "end" in df.columns:
                     df = df[df["end"].notna() & (df["end"] <= cutoff)]
@@ -162,7 +176,7 @@ def _pick_fact_value(facts, tag_list, as_of_date=None, units=None):
             sort_cols = [col for col in ("end", "filed") if col in df.columns]
             if sort_cols:
                 df = df.sort_values(sort_cols)
-            if "end" in df.columns:
+            if "end" in df.columns and not annual:
                 df = df.drop_duplicates(subset=["end"], keep="last")
             row = df.iloc[-1]
             value = _decode_fact_value(row.get("val"))
@@ -244,7 +258,7 @@ def get_annual_revenue_history(ticker: str, cik_str: str, max_years: int = 5) ->
     return [value for _, value in ordered[:max_years]]
 
 
-def _extract_numeric_fundamentals_from_companyfacts(ticker: str, cik_str: str, filing_date: str, companyfacts=None) -> dict:
+def _extract_numeric_fundamentals_from_companyfacts(ticker: str, cik_str: str, filing_date: str, companyfacts=None, annual: bool = False) -> dict:
     facts = companyfacts if companyfacts is not None else get_companyfacts_cached(ticker, cik_str)
     if not facts:
         return {}
@@ -278,10 +292,36 @@ def _extract_numeric_fundamentals_from_companyfacts(ticker: str, cik_str: str, f
         "capex_usd": (["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"], ["USD"]),
         "depreciation_amortization_usd": (["DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortization"], ["USD"]),
         "dividends_paid_usd": (["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"], ["USD"]),
+        # ---- Section A (fundamental health) inputs -------------------------
+        # Same cached companyfacts payload -- no additional SEC requests.
+        "receivables_usd": (
+            ["AccountsReceivableNetCurrent", "AccountsReceivableNet", "ReceivablesNetCurrent"],
+            ["USD"],
+        ),
+        "inventory_usd": (["InventoryNet", "InventoryGross"], ["USD"]),
+        "ppe_usd": (
+            ["PropertyPlantAndEquipmentNet", "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"],
+            ["USD"],
+        ),
+        "gross_profit_usd": (["GrossProfit"], ["USD"]),
+        "sga_usd": (
+            ["SellingGeneralAndAdministrativeExpense", "SellingAndMarketingExpense", "GeneralAndAdministrativeExpense"],
+            ["USD"],
+        ),
+        "interest_expense_usd": (
+            ["InterestExpense", "InterestExpenseNonoperating", "InterestIncomeExpenseNet"],
+            ["USD"],
+        ),
+        "long_term_debt_current_usd": (
+            ["LongTermDebtCurrent", "CurrentPortionOfLongTermDebt"],
+            ["USD"],
+        ),
     }
     result = {}
     for column, (tags, units) in fields.items():
-        result[column] = _pick_fact_value(facts, tags, as_of_date=filing_date, units=units)
+        result[column] = _pick_fact_value(
+            facts, tags, as_of_date=filing_date, units=units, annual=annual
+        )
 
     # Some filers (confirmed live: MCD) tag WeightedAverageNumberOfDilutedSharesOutstanding
     # under the "shares" XBRL unit but with the value already expressed in millions (e.g.
@@ -297,7 +337,7 @@ def _extract_numeric_fundamentals_from_companyfacts(ticker: str, cik_str: str, f
     return result
 
 
-def _populate_fundamentals_for_row(cursor, ticker: str, cik_str: str, filing_date: str, rowid: int, companyfacts_cache: dict) -> dict:
+def _populate_fundamentals_for_row(cursor, ticker: str, cik_str: str, filing_date: str, rowid: int, companyfacts_cache: dict, form_type: str | None = None) -> dict:
     companyfacts = companyfacts_cache.get(ticker)
     if ticker not in companyfacts_cache:
         companyfacts = get_companyfacts_cached(ticker, cik_str)
@@ -310,6 +350,7 @@ def _populate_fundamentals_for_row(cursor, ticker: str, cik_str: str, filing_dat
             cik_str,
             filing_date,
             companyfacts=companyfacts,
+            annual=(form_type or "").upper().startswith("10-K"),
         ).items()
         if value is not None
     }
@@ -335,8 +376,48 @@ def _populate_fundamentals_for_row(cursor, ticker: str, cik_str: str, filing_dat
     return {"source": "SEC companyfacts", "updated": cursor.rowcount > 0, "fields": list(update_values.keys())}
 
 
-def fetch_10k_10q_filings(ticker, cik_str, days_back=365):
-    """Fetch all 10-K and 10-Q filings for a stock from the last N days."""
+def _select_filing_indices(forms, filing_dates, cutoff_date, prior_10k_count=2):
+    """Indices of filings worth ingesting for one ticker.
+
+    10-Q: only inside the lookback window (unchanged).
+    10-K: inside the window *or* among the most recent ``prior_10k_count``.
+
+    The second exception exists so Beneish M-score and the full 9-point
+    Piotroski F-score have a prior-year 10-K to compare against. Without it a
+    one-year lookback stores a single 10-K per ticker, which silently reduces
+    Piotroski to a 4-criterion scaled score and makes Beneish impossible.
+    Prior 10-Qs are deliberately not pulled: they cost extra document
+    downloads and contribute nothing to either score.
+    """
+    tenk = []
+    for i, form in enumerate(forms):
+        if form != "10-K":
+            continue
+        f_date = filing_dates[i] if i < len(filing_dates) else ""
+        tenk.append((f_date, i))
+    tenk.sort(reverse=True)
+    keep_10k = {i for _, i in tenk[:max(prior_10k_count, 1)]}
+
+    selected = []
+    for i, form in enumerate(forms):
+        if form not in ("10-K", "10-Q"):
+            continue
+        f_date = filing_dates[i] if i < len(filing_dates) else ""
+        if form == "10-K":
+            if i in keep_10k:
+                selected.append(i)
+            continue
+        if not f_date or f_date >= cutoff_date:
+            selected.append(i)
+    return selected
+
+
+def fetch_10k_10q_filings(ticker, cik_str, days_back=365, prior_10k_count=2):
+    """Fetch recent 10-K/10-Q filings, always keeping the latest two 10-Ks so
+    prior-year fundamentals are available for Beneish/Piotroski.
+
+    ``prior_10k_count`` can be set to 1 to restore the old one-10-K behavior.
+    """
     url = f"https://data.sec.gov/submissions/CIK{cik_str}.json"
     filings = []
     cutoff_date = _days_back_cutoff(days_back)
@@ -367,13 +448,12 @@ def fetch_10k_10q_filings(ticker, cik_str, days_back=365):
         primary_docs = recent.get("primaryDocument", [])
         doc_descs = recent.get("primaryDocDescription", [])
 
-        for i, form in enumerate(forms):
-            if form not in ("10-K", "10-Q"):
-                continue
-
+        selected_indices = _select_filing_indices(
+            forms, filing_dates, cutoff_date, prior_10k_count=prior_10k_count
+        )
+        for i in selected_indices:
+            form = forms[i]
             f_date = filing_dates[i] if i < len(filing_dates) else ""
-            if f_date and f_date < cutoff_date:
-                continue
 
             acc_num = accession_numbers[i] if i < len(accession_numbers) else ""
             acc_no_hyphens = acc_num.replace("-", "")
@@ -511,7 +591,16 @@ def sync_10k_10q_financials(db_path, days_back=365, reset_financials=False, resu
                 continue
 
             seeded_for_ticker = 0
+            latest_10k_seen = False
             for filing in filings:
+                # The prior-year 10-K is ingested only for its numeric
+                # fundamentals (Beneish/Piotroski). The LLM narrative pass
+                # scores only the latest 10-K, so downloading/extracting the
+                # older document's sections would be pure wasted work.
+                is_prior_10k = filing["form_type"] == "10-K" and latest_10k_seen
+                if filing["form_type"] == "10-K":
+                    latest_10k_seen = True
+
                 cursor.execute(
                     """
                     INSERT OR IGNORE INTO sec_financials (
@@ -553,7 +642,7 @@ def sync_10k_10q_financials(db_path, days_back=365, reset_financials=False, resu
                     ),
                 )
 
-                narratives = fetch_narratives_for_filing(filing["report_url"])
+                narratives = fetch_narratives_for_filing(filing["report_url"]) if not is_prior_10k else {}
                 updates = {col: narratives.get(col) for col in narratives.keys() if narratives.get(col)}
                 if updates:
                     set_clause = ", ".join(f"{col} = ?" for col in updates)
@@ -575,6 +664,7 @@ def sync_10k_10q_financials(db_path, days_back=365, reset_financials=False, resu
                         filing["filing_date"],
                         rowid,
                         companyfacts_cache,
+                        form_type=filing["form_type"],
                     )
                     if fundamentals_result.get("updated"):
                         info(

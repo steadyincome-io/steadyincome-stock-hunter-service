@@ -23,6 +23,18 @@ drawdown_analyzer.db.bak
 *.sqlite3
 cache/
 
+# SQLite sidecar files (created at runtime alongside the DB, can be large)
+*.db-shm
+*.db-wal
+*.db-journal
+
+# Local UI copy of the pipeline database (see README:
+# "cp drawdown_analyzer.db web/app/public/data/drawdown_analyzer.db").
+# Ignore generated contents but keep the directory in the repo so that
+# documented copy command works on a fresh clone.
+web/app/public/data/*
+!web/app/public/data/.gitkeep
+
 # UI dev server pid/log (scripts/ui_start.sh, scripts/ui_stop.sh)
 .ui.pid
 .ui.log

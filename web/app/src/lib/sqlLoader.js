@@ -47,3 +47,19 @@ export function runCount(db, sql, params = []) {
   const row = runQueryOne(db, sql, params);
   return row ? row.n : 0;
 }
+
+// New risk tables (downside_signals, market_regime) only exist after the
+// pipeline has run migrate_db() on the DB artifact. Guard reads so an older
+// DB still renders the rest of the dashboard instead of throwing.
+export function tableExists(db, name) {
+  if (!db) return false;
+  try {
+    const results = db.exec(
+      "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?",
+      [name]
+    );
+    return Boolean(results && results.length && results[0].values.length);
+  } catch {
+    return false;
+  }
+}

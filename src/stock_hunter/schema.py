@@ -249,6 +249,18 @@ def migrate_db(db_path=DB_NAME):
         ("concentration_risk_score",   "INTEGER"),
         ("concentration_risk_summary", "TEXT"),
         ("concentration_risk_type",    "TEXT"),
+        # Section A (fundamental health) inputs beyond Altman/Piotroski:
+        # Beneish M-score needs receivables/inventory/PPE/gross profit/SG&A on
+        # both the current and prior 10-K; interest coverage needs the interest
+        # expense line. All come from the already-cached companyfacts payload,
+        # so adding these columns costs no extra SEC requests.
+        ("receivables_usd",             "REAL"),
+        ("inventory_usd",               "REAL"),
+        ("ppe_usd",                     "REAL"),
+        ("gross_profit_usd",            "REAL"),
+        ("sga_usd",                     "REAL"),
+        ("interest_expense_usd",        "REAL"),
+        ("long_term_debt_current_usd",  "REAL"),
     ]
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
@@ -374,6 +386,71 @@ def migrate_db(db_path=DB_NAME):
                 updated_at DATETIME
             )
         """),
+        # Section B -- market-wide regime, one row per pipeline run (not one per
+        # stock). Appended rather than replaced so history accumulates in the
+        # artifact-carried database.
+        ("market_regime", """
+            CREATE TABLE IF NOT EXISTS market_regime (
+                as_of_date TEXT PRIMARY KEY,
+                run_id TEXT,
+                vix REAL,
+                vix3m REAL,
+                vix9d REAL,
+                vix_term_slope REAL,
+                hy_oas_bp REAL,
+                ig_oas_bp REAL,
+                breadth_pct_above_200dma REAL,
+                spx_vs_200dma_pct REAL,
+                yield_curve_10y2y_bp REAL,
+                regime TEXT,
+                exposure_multiplier REAL,
+                detail_json TEXT,
+                updated_at DATETIME
+            )
+        """),
+        # Section C -- per-stock downside triggers. Direction-free: higher score
+        # means more fragility, not a forecast that the stock will fall.
+        ("downside_signals", """
+            CREATE TABLE IF NOT EXISTS downside_signals (
+                ticker TEXT PRIMARY KEY,
+                below_200dma INTEGER,
+                pct_from_200dma REAL,
+                rel_strength_3m_pct REAL,
+                near_52w_low INTEGER,
+                realized_vol_ratio REAL,
+                down_volume_ratio REAL,
+                short_pct_float REAL,
+                short_ratio_days REAL,
+                eps_revision_30d_pct REAL,
+                eps_revision_90d_pct REAL,
+                analyst_cut_count INTEGER,
+                analyst_up_count INTEGER,
+                pre_earnings_runup_pct REAL,
+                implied_move_pct REAL,
+                implied_move_vs_hist_ratio REAL,
+                insider_sell_cluster INTEGER,
+                downside_risk_score INTEGER,
+                risk_tier TEXT,
+                coverage_pct REAL,
+                detail_json TEXT,
+                updated_at DATETIME
+            )
+        """),
+        # NT 10-K / NT 10-Q notifications of late filing -- a strong, cheap
+        # accounting-control red flag. Populated from the same EDGAR
+        # submissions feed the 8-K worker already fetches per ticker.
+        ("late_filings", """
+            CREATE TABLE IF NOT EXISTS late_filings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticker TEXT NOT NULL,
+                cik TEXT,
+                form_type TEXT NOT NULL,
+                filing_date DATE NOT NULL,
+                accession_number TEXT,
+                filing_url TEXT,
+                UNIQUE(ticker, accession_number)
+            )
+        """),
         ("etf_holdings", """
             CREATE TABLE IF NOT EXISTS etf_holdings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -439,6 +516,40 @@ def migrate_db(db_path=DB_NAME):
             added += 1
         except sqlite3.OperationalError:
             pass
+
+    # Section A columns on distress_scores (created above, so safe to ALTER).
+    # Kept here rather than in the CREATE statement so an existing database
+    # from a previous artifact picks them up without losing its rows.
+    distress_columns = [
+        ("beneish_m",                "REAL"),
+        ("beneish_flag",             "INTEGER"),
+        ("interest_coverage",        "REAL"),
+        ("net_debt_ebitda",          "REAL"),
+        ("cash_runway_months",       "REAL"),
+        ("late_filing_count",        "INTEGER"),
+        ("red_flag_8k_count",        "INTEGER"),
+        ("dividend_cut_flag",        "INTEGER"),
+        ("insider_sell_cluster",     "INTEGER"),
+        ("fundamental_health_score", "INTEGER"),
+        ("health_level",             "TEXT"),
+        ("coverage_pct",             "REAL"),
+        ("components_json",          "TEXT"),
+    ]
+    for col_name, col_type in distress_columns:
+        try:
+            cursor.execute(f"ALTER TABLE distress_scores ADD COLUMN {col_name} {col_type}")
+            added += 1
+        except sqlite3.OperationalError:
+            pass  # Column already exists -- safe to ignore
+
+    # 8-K red-flag items (4.02 restatement, 5.02 exec departure, etc.) are
+    # stored separately from the existing debt/bankruptcy booleans so the
+    # original signal semantics stay intact.
+    try:
+        cursor.execute("ALTER TABLE eight_k_events ADD COLUMN is_red_flag INTEGER DEFAULT 0")
+        added += 1
+    except sqlite3.OperationalError:
+        pass
 
     try:
         cursor.execute("""

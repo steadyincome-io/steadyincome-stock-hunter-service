@@ -279,10 +279,43 @@ function riskScoreLabel(score) {
   return { label: "High Risk", cls: "text-danger bg-danger/10" };
 }
 
+// Section A health level strings come from distress_analytics._compute_health.
+function healthLevelChip(level) {
+  if (!level) return { label: "Unscored", cls: "text-on-surface-variant bg-outline-variant/20" };
+  const l = String(level).toLowerCase();
+  if (l.includes("healthy")) return { label: "Healthy", cls: "text-[#16a34a] bg-[#16a34a]/10" };
+  if (l.includes("watch")) return { label: "Watch", cls: "text-[#d97706] bg-[#d97706]/10" };
+  if (l.includes("risk")) return { label: "At risk", cls: "text-danger bg-danger/10" };
+  return { label: "Severe", cls: "text-[#7f1d1d] bg-[#7f1d1d]/10" };
+}
+
+// Section C tier strings come from downside_signals.risk_tier.
+function downsideTierChip(tier) {
+  if (!tier) return { label: "Unscored", cls: "text-on-surface-variant bg-outline-variant/20" };
+  const t = String(tier).toLowerCase();
+  if (t === "low") return { label: "Low fragility", cls: "text-[#16a34a] bg-[#16a34a]/10" };
+  if (t === "moderate") return { label: "Moderate", cls: "text-[#d97706] bg-[#d97706]/10" };
+  if (t === "high") return { label: "High", cls: "text-danger bg-danger/10" };
+  return { label: "Severe", cls: "text-[#7f1d1d] bg-[#7f1d1d]/10" };
+}
+
+function FlagChip({ value, trueLabel = "Yes", falseLabel = "No", dangerWhenTrue = true }) {
+  if (value == null) return <span className="text-on-surface-variant">--</span>;
+  const isTrue = Number(value) === 1;
+  const cls = isTrue
+    ? (dangerWhenTrue ? "bg-danger/10 text-danger" : "bg-success/10 text-success")
+    : (dangerWhenTrue ? "bg-success/10 text-success" : "bg-danger/10 text-danger");
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${cls}`}>
+      {isTrue ? trueLabel : falseLabel}
+    </span>
+  );
+}
+
 export default function TickerAnalysis() {
   const params = useParams();
   const navigate = useNavigate();
-  const { db, loading, error, query, queryOne } = useDatabase();
+  const { db, loading, error, query, queryOne, hasTable } = useDatabase();
   const [pickerValue, setPickerValue] = useState("");
 
   const tickers = useMemo(() => (db ? query(QUERIES.activeTickers) : []), [db]);
@@ -293,6 +326,9 @@ export default function TickerAnalysis() {
     return {
       overview: queryOne(QUERIES.tickerOverview, [ticker]),
       distress: queryOne(QUERIES.distressScore, [ticker]),
+      downside: hasTable("downside_signals")
+        ? queryOne(QUERIES.downsideSignals, [ticker])
+        : null,
       filings: query(QUERIES.tickerFilings, [ticker]),
       insiders: query(QUERIES.insiderTradesForTicker, [ticker, 10]),
       drawdowns: query(QUERIES.drawdownEvents, [ticker, 5]),
@@ -327,7 +363,7 @@ export default function TickerAnalysis() {
     );
   }
 
-  const { overview, distress, filings, insiders, drawdowns } = detail;
+  const { overview, distress, downside, filings, insiders, drawdowns } = detail;
   if (!overview) {
     return (
       <Layout title="Ticker Analysis">
@@ -353,6 +389,16 @@ export default function TickerAnalysis() {
   const altmanZone = altmanZ == null ? null : altmanZ > 2.99 ? "Safe Zone (>2.99)" : altmanZ > 1.81 ? "Grey Zone (1.81-2.99)" : "Distress Zone (<1.81)";
   const altmanCls = altmanZ == null ? "text-on-surface-variant" : altmanZ > 2.99 ? "text-[#16a34a]" : altmanZ > 1.81 ? "text-[#eab308]" : "text-danger";
   const piotroski = distress?.piotroski_f;
+  const healthScore = distress?.fundamental_health_score;
+  const healthChip = healthLevelChip(distress?.health_level);
+  const coveragePct = distress?.coverage_pct;
+  let distressWarnings = [];
+  try {
+    distressWarnings = JSON.parse(distress?.warning_signals || "[]");
+  } catch {
+    distressWarnings = [];
+  }
+  const downsideTier = downsideTierChip(downside?.risk_tier);
 
   return (
     <Layout title={`${ticker} -- ${overview.name || ""}`}>
@@ -445,8 +491,16 @@ export default function TickerAnalysis() {
         </div>
 
         <div className="bg-surface-container-lowest border border-outline-variant rounded-lg flex flex-col">
-          <div className="p-4 border-b border-surface-container">
-            <h3 className="text-headline-sm text-primary">Distress Models</h3>
+          <div className="p-4 border-b border-surface-container flex items-center justify-between gap-3">
+            <h3 className="text-headline-sm text-primary">A — Fundamental Health</h3>
+            <div className="flex items-center gap-2">
+              <span className="text-headline-sm text-primary">
+                {healthScore != null ? `${fmtNum(healthScore, 0)}/100` : "--"}
+              </span>
+              <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${healthChip.cls}`}>
+                {healthChip.label}
+              </span>
+            </div>
           </div>
           <div className="p-4 flex-1 flex flex-col gap-4">
             <div className="bg-surface border border-surface-container rounded p-4">
@@ -474,6 +528,53 @@ export default function TickerAnalysis() {
                 ))}
               </div>
             </div>
+
+            <div className="border-t border-surface-container pt-3">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-label-mono text-on-surface-variant uppercase">Section A metrics</span>
+                <span className="text-label-mono text-outline">
+                  coverage {coveragePct != null ? `${fmtNum(coveragePct * 100, 0)}%` : "--"}
+                </span>
+              </div>
+              <table className="w-full text-left border-collapse">
+                <tbody className="text-data-tabular">
+                  {[
+                    ["Beneish M-score", distress?.beneish_m != null ? fmtNum(distress.beneish_m, 2) : "--",
+                      distress?.beneish_flag == null ? null : (
+                        <FlagChip key="beneish" value={distress.beneish_flag} trueLabel="Above cutoff" falseLabel="Below cutoff" dangerWhenTrue />
+                      )],
+                    ["Interest coverage", distress?.interest_coverage != null ? `${fmtNum(distress.interest_coverage, 2)}x` : "--", null],
+                    ["Net debt / EBITDA", distress?.net_debt_ebitda != null ? `${fmtNum(distress.net_debt_ebitda, 2)}x` : "--", null],
+                    ["Cash runway (burn only)", distress?.cash_runway_months != null ? `${fmtNum(distress.cash_runway_months, 1)} mo` : "--", null],
+                    ["Late-filing notices", distress?.late_filing_count ?? "--", null],
+                    ["Red-flag 8-Ks (1y)", distress?.red_flag_8k_count ?? "--", null],
+                    ["Dividend cut", distress?.dividend_cut_flag == null ? "--" : (
+                      <FlagChip key="dividend-cut" value={distress.dividend_cut_flag} trueLabel="Cut" falseLabel="Stable" dangerWhenTrue />
+                    ), null],
+                    ["Insider sell cluster", distress?.insider_sell_cluster == null ? "--" : (
+                      <FlagChip key="insider-cluster" value={distress.insider_sell_cluster} trueLabel="Cluster" falseLabel="None" dangerWhenTrue />
+                    ), null],
+                  ].map(([label, value, chip]) => (
+                    <tr key={label} className="border-b border-surface-container last:border-b-0">
+                      <td className="py-1.5 pr-2 text-body-sm text-on-surface-variant">{label}</td>
+                      <td className="py-1.5 text-right text-body-sm text-on-surface tabular-nums">
+                        {chip || value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {distressWarnings.length > 0 && (
+                <ul className="mt-3 space-y-1">
+                  {distressWarnings.slice(0, 4).map((warning) => (
+                    <li key={warning} className="text-body-sm text-danger/90 flex gap-1.5">
+                      <span aria-hidden="true">•</span>
+                      <span>{warning}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -483,6 +584,74 @@ export default function TickerAnalysis() {
           <h3 className="text-headline-sm text-primary">Options Chain</h3>
         </div>
         <OptionsChain ticker={ticker} price={overview.price} />
+      </div>
+
+      <div className="bg-surface-container-lowest border border-outline-variant rounded-lg flex flex-col">
+        <div className="p-4 border-b border-surface-container flex items-center justify-between gap-3">
+          <h3 className="text-headline-sm text-primary">C — Downside Triggers</h3>
+          <div className="flex items-center gap-2">
+            <span className="text-headline-sm text-primary">
+              {downside?.downside_risk_score != null ? `${fmtNum(downside.downside_risk_score, 0)}/100` : "--"}
+            </span>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${downsideTier.cls}`}>
+              {downsideTier.label}
+            </span>
+          </div>
+        </div>
+        <div className="p-4">
+          {downside ? (
+            <>
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-surface-container text-label-mono text-on-surface-variant uppercase">
+                    <th className="py-cell-padding-y px-cell-padding-x font-normal">Signal</th>
+                    <th className="py-cell-padding-y px-cell-padding-x font-normal text-right">Current</th>
+                  </tr>
+                </thead>
+                <tbody className="text-data-tabular">
+                  {[
+                    ["Below 200-DMA", downside.below_200dma == null ? "--" : (
+                      <FlagChip key="below-200dma" value={downside.below_200dma} trueLabel="Below" falseLabel="Above" dangerWhenTrue />
+                    )],
+                    ["Distance from 200-DMA", fmtPct(downside.pct_from_200dma)],
+                    ["3M relative strength vs S&P", fmtPct(downside.rel_strength_3m_pct)],
+                    ["Near 52-week low (≤10%)", downside.near_52w_low == null ? "--" : (
+                      <FlagChip key="near-52w-low" value={downside.near_52w_low} trueLabel="Near low" falseLabel="No" dangerWhenTrue />
+                    )],
+                    ["Realized vol (20d / 60d)", downside.realized_vol_ratio != null ? `${fmtNum(downside.realized_vol_ratio, 2)}x` : "--"],
+                    ["Down-day volume ratio", downside.down_volume_ratio != null ? `${fmtNum(downside.down_volume_ratio, 2)}x` : "--"],
+                    ["Short % of float", downside.short_pct_float != null ? `${fmtNum(downside.short_pct_float, 1)}%` : "--"],
+                    ["Days to cover", downside.short_ratio_days != null ? fmtNum(downside.short_ratio_days, 1) : "--"],
+                    ["EPS revision, 30d", fmtPct(downside.eps_revision_30d_pct, 2)],
+                    ["EPS revision, 90d", fmtPct(downside.eps_revision_90d_pct, 2)],
+                    ["Analyst cuts / raises (30d)", downside.analyst_cut_count != null || downside.analyst_up_count != null
+                      ? `${downside.analyst_cut_count ?? "--"} / ${downside.analyst_up_count ?? "--"}`
+                      : "--"],
+                    ["Pre-earnings run-up", fmtPct(downside.pre_earnings_runup_pct)],
+                    ["Insider sell cluster", downside.insider_sell_cluster == null ? "--" : (
+                      <FlagChip key="downside-insider" value={downside.insider_sell_cluster} trueLabel="Cluster" falseLabel="None" dangerWhenTrue />
+                    )],
+                  ].map(([label, value]) => (
+                    <tr key={label} className="border-b border-surface-container last:border-b-0">
+                      <td className="py-1.5 pr-2 text-body-sm text-on-surface-variant">{label}</td>
+                      <td className="py-1.5 text-right text-body-sm text-on-surface tabular-nums">{value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-3 text-body-sm text-on-surface-variant">
+                Structural fragility, not a forecast. Coverage{" "}
+                {downside.coverage_pct != null ? `${fmtNum(downside.coverage_pct, 0)}%` : "--"} of the model.
+                Implied move / IV skew are filled by the earnings workflow.
+              </p>
+            </>
+          ) : (
+            <p className="text-on-surface-variant text-body-sm">
+              No Section C snapshot for {ticker} yet. It is written by the weekly pipeline
+              (stocks only) once the database has been migrated.
+            </p>
+          )}
+        </div>
       </div>
 
       {insiders && insiders.length > 0 && (

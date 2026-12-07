@@ -76,6 +76,40 @@ export const QUERIES = {
     WHERE u.status = 'active'
     ORDER BY u.ticker
   `,
+  averageDailyMoveTable: `
+    WITH daily_returns AS (
+      SELECT
+        ph.ticker,
+        ph.trade_date,
+        ph.close_price,
+        LAG(ph.close_price) OVER (
+          PARTITION BY ph.ticker
+          ORDER BY ph.trade_date, ph.id
+        ) AS previous_close
+      FROM price_history ph
+      JOIN universe u ON u.ticker = ph.ticker
+      WHERE u.status = 'active' AND u.asset_type = 'Stock'
+    )
+    , move_stats AS (
+      SELECT
+        ticker,
+        COUNT(trade_date) AS observation_days,
+        AVG(ABS((close_price - previous_close) / previous_close) * 100.0) AS avg_daily_move_pct
+      FROM daily_returns
+      WHERE previous_close IS NOT NULL AND previous_close > 0 AND close_price > 0
+      GROUP BY ticker
+    )
+    SELECT
+      u.ticker,
+      u.name,
+      u.sector,
+      ms.observation_days,
+      ms.avg_daily_move_pct
+    FROM universe u
+    LEFT JOIN move_stats ms ON ms.ticker = u.ticker
+    WHERE u.status = 'active' AND u.asset_type = 'Stock'
+    ORDER BY ms.avg_daily_move_pct IS NULL ASC, ms.avg_daily_move_pct ASC, u.ticker ASC
+  `,
 
   // ---- Sector & Regulatory (new aggregate queries) -------------------------
   sectorBreakdown: `
@@ -144,6 +178,23 @@ export const QUERIES = {
     LIMIT ?
   `,
   distressScore: `SELECT * FROM distress_scores WHERE ticker = ?`,
+  // Section C -- per-stock downside triggers (new table; guarded by a
+  // table-existence check in TickerAnalysis so older DB artifacts still load).
+  downsideSignals: `SELECT * FROM downside_signals WHERE ticker = ?`,
+  // Section B -- market-wide regime, one row per pipeline run. Always show
+  // the latest snapshot; history is available for the trend strip.
+  marketRegime: `
+    SELECT * FROM market_regime
+    ORDER BY as_of_date DESC
+    LIMIT 1
+  `,
+  marketRegimeHistory: `
+    SELECT as_of_date, regime, exposure_multiplier, vix, hy_oas_bp,
+           breadth_pct_above_200dma, spx_vs_200dma_pct
+    FROM market_regime
+    ORDER BY as_of_date DESC
+    LIMIT ?
+  `,
   eightKEvents: `
     SELECT filing_date, item_codes, is_debt_related, is_bankruptcy_related, description, filing_url
     FROM eight_k_events

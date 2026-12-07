@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadDatabase, runQuery, runQueryOne } from "./sqlLoader";
+import { loadDatabase, runQuery, runQueryOne, tableExists } from "./sqlLoader";
 
 // Loads the sql.js database once and exposes it plus small query helpers
 // bound to it, so components don't need to juggle the db instance directly.
@@ -28,5 +28,6 @@ export function useDatabase() {
     error,
     query: (sql, params) => runQuery(db, sql, params),
     queryOne: (sql, params) => runQueryOne(db, sql, params),
+    hasTable: (name) => tableExists(db, name),
   };
 }
