@@ -262,13 +262,20 @@ function TableTab({ active, onClick, children }) {
   );
 }
 
+function altmanCellClass(value, safe, grey) {
+  if (value == null) return "text-on-surface-variant";
+  if (value > safe) return "text-[#16a34a]";
+  if (value > grey) return "text-[#eab308]";
+  return "text-danger";
+}
+
 function SnapshotTable({ rows, navigate }) {
   return (
-    <table className="w-full text-left border-collapse min-w-[800px]">
+    <table className="w-full text-left border-collapse min-w-[1000px]">
       <thead className="sticky top-0 bg-surface-bright shadow-[0_1px_0_#c6c6cd] z-10">
         <tr>
-          {['Ticker', 'Name', 'Sector', 'Price', '1D Change', 'Dividend Yield', 'Price Decay', 'Quality', 'Risk Level', 'Verdict'].map((label, index) => (
-            <th key={label} className={`py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap ${index >= 3 && index <= 5 ? "text-right" : index >= 6 && index <= 8 ? "text-center" : ""}`}>{label}</th>
+          {['Ticker', 'Name', 'Sector', 'Price', '1D Change', 'Dividend Yield', 'Price Decay', 'Quality', 'Altman Z', 'Altman Z″', 'Risk Level', 'Verdict'].map((label, index) => (
+            <th key={label} className={`py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap ${index >= 3 && index <= 5 ? "text-right" : index >= 6 && index <= 10 ? "text-center" : ""}`} title={label === 'Altman Z″' ? "Non-manufacturer Altman Z'' (book equity, no asset-turnover term). >2.6 safe, 1.1-2.6 grey, <1.1 distress." : undefined}>{label}</th>
           ))}
         </tr>
       </thead>
@@ -286,6 +293,8 @@ function SnapshotTable({ rows, navigate }) {
               <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums">{fmtPct(row.dividend_yield_pct, 2)}</td>
               <td className="py-cell-padding-y px-cell-padding-x text-center">{row.price_decay == null ? <span className="text-on-surface-variant">--</span> : <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${row.price_decay ? "bg-danger/10 text-danger" : "bg-success/10 text-success"}`}>{row.price_decay ? "Yes" : "No"}</span>}</td>
               <td className="py-cell-padding-y px-cell-padding-x text-center text-on-surface tabular-nums">{row.quality_score != null ? fmtNum(row.quality_score, 1) : "--"}</td>
+              <td className={`py-cell-padding-y px-cell-padding-x text-center tabular-nums ${altmanCellClass(row.altman_z, 2.99, 1.81)}`}>{row.altman_z != null ? fmtNum(row.altman_z, 2) : "--"}</td>
+              <td className={`py-cell-padding-y px-cell-padding-x text-center tabular-nums ${altmanCellClass(row.altman_z2, 2.6, 1.1)}`} title="Non-manufacturer Altman Z″ (book equity, no asset-turnover term)">{row.altman_z2 != null ? fmtNum(row.altman_z2, 2) : "--"}</td>
               <td className="py-cell-padding-y px-cell-padding-x text-center"><span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${rc.cls}`}>{rc.label}</span></td>
               <td className={`py-cell-padding-y px-cell-padding-x text-body-sm font-medium ${vc.cls}`}>{vc.label}</td>
             </tr>

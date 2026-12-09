@@ -74,6 +74,73 @@ def compute_altman_z(current, market_cap_usd):
     return round(z, 2)
 
 
+def _altman_z2_terms(current):
+    """Shared inputs for the Z'' (non-manufacturer) variant. Returns None when
+    the two balance-sheet anchors (assets, liabilities) are missing.
+
+    Many XBRL filers leave total_liabilities_usd unpopulated (observed across
+    several large tech names), which would silently exclude them. When only
+    equity is available, derive liabilities from the accounting identity
+    assets - equity. That is a best-effort fallback for this variant only; the
+    original Altman Z keeps its stricter NULL behaviour.
+    """
+    total_assets = current.get("total_assets_usd")
+    total_liabilities = current.get("total_liabilities_usd")
+    equity = current.get("stockholders_equity_usd")
+    if total_liabilities is None and total_assets and equity is not None:
+        total_liabilities = total_assets - equity
+    if not total_assets or not total_liabilities:
+        return None
+
+    working_capital = None
+    if current.get("current_assets_usd") is not None and current.get("current_liabilities_usd") is not None:
+        working_capital = current["current_assets_usd"] - current["current_liabilities_usd"]
+
+    return {
+        "x1_wc_ta": _safe_div(working_capital, total_assets),
+        "x2_re_ta": _safe_div(current.get("retained_earnings_usd"), total_assets),
+        "x3_ebit_ta": _safe_div(current.get("operating_income_usd"), total_assets),
+        "x4_equity_tl": _safe_div(equity, total_liabilities),
+    }
+
+
+def compute_altman_z_double_prime(current):
+    """Altman Z''-score: the non-manufacturer variant of the Z-score.
+
+    The original 1968 Z-score was calibrated on public manufacturers and uses
+    market cap plus an asset-turnover term (revenue / assets). That penalises
+    companies whose business model has low sales relative to assets or that
+    carry structurally heavy liabilities -- tech, utilities, telecoms,
+    services, REITs. Altman's Z'' drops the turnover term and swaps market cap
+    for BOOK equity:
+
+        Z'' = 6.56*X1 + 3.26*X2 + 6.72*X3 + 1.05*X4
+        X1 = working capital / total assets
+        X2 = retained earnings / total assets
+        X3 = operating income (EBIT) / total assets
+        X4 = book equity (stockholders' equity) / total liabilities
+
+    Zones (non-manufacturer, developed markets): >2.6 safe, 1.1-2.6 grey,
+    <1.1 distress. (The emerging-market Z''EM adds a +3.25 constant; these are
+    US filers, so that is deliberately not applied.)
+    """
+    terms = _altman_z2_terms(current)
+    if terms is None:
+        return None
+
+    components = [v for v in terms.values() if v is not None]
+    if len(components) < 3:
+        return None
+
+    z = (
+        6.56 * (terms["x1_wc_ta"] or 0)
+        + 3.26 * (terms["x2_re_ta"] or 0)
+        + 6.72 * (terms["x3_ebit_ta"] or 0)
+        + 1.05 * (terms["x4_equity_tl"] or 0)
+    )
+    return round(z, 2)
+
+
 def compute_piotroski_f(current, prior):
     """Best-effort 9-point Piotroski F-score. Criteria with missing inputs are
     skipped (neither awarded nor penalized); data_completeness reports how
@@ -489,6 +556,7 @@ def compute_distress(cursor, ticker, market_cap_usd=None, sector=None):
     prior = filings[1] if len(filings) > 1 else None
 
     altman_z = compute_altman_z(current, market_cap_usd) if filings else None
+    altman_z2 = compute_altman_z_double_prime(current) if filings else None
     piotroski_f, f_completeness = compute_piotroski_f(current, prior) if filings else (None, 0.0)
     beneish = compute_beneish_m(current, prior) if filings else {"value": None, "flag": None, "components": 0}
     interest_coverage = compute_interest_coverage(current) if filings else None
@@ -526,6 +594,7 @@ def compute_distress(cursor, ticker, market_cap_usd=None, sector=None):
         return {
             "ticker": ticker,
             "altman_z": altman_z,
+            "altman_z2": altman_z2,
             "piotroski_f": piotroski_f,
             "distress_risk_score": None,
             "risk_level": "Insufficient data",
@@ -639,6 +708,7 @@ def compute_distress(cursor, ticker, market_cap_usd=None, sector=None):
     return {
         "ticker": ticker,
         "altman_z": altman_z,
+        "altman_z2": altman_z2,
         "piotroski_f": piotroski_f,
         "distress_risk_score": risk_score,
         "risk_level": risk_level,
@@ -664,6 +734,7 @@ def compute_distress(cursor, ticker, market_cap_usd=None, sector=None):
             "beneish_ratios": beneish.get("ratios"),
             "red_flag_item_codes": red_flag_items,
             "late_filing_last_date": late_filing_last,
+            "altman_z2_terms": _altman_z2_terms(current) if filings else None,
         }),
     }
 
@@ -671,15 +742,16 @@ def compute_distress(cursor, ticker, market_cap_usd=None, sector=None):
 def store_distress_score(cursor, result):
     cursor.execute("""
         INSERT INTO distress_scores (
-            ticker, altman_z, piotroski_f, distress_risk_score, risk_level,
+            ticker, altman_z, altman_z2, piotroski_f, distress_risk_score, risk_level,
             confidence, primary_drivers, warning_signals, data_completeness,
             beneish_m, beneish_flag, interest_coverage, net_debt_ebitda,
             cash_runway_months, late_filing_count, red_flag_8k_count,
             dividend_cut_flag, insider_sell_cluster, fundamental_health_score,
             health_level, coverage_pct, components_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(ticker) DO UPDATE SET
             altman_z=excluded.altman_z,
+            altman_z2=excluded.altman_z2,
             piotroski_f=excluded.piotroski_f,
             distress_risk_score=excluded.distress_risk_score,
             risk_level=excluded.risk_level,
@@ -702,7 +774,8 @@ def store_distress_score(cursor, result):
             components_json=excluded.components_json,
             updated_at=datetime('now')
     """, (
-        result["ticker"], result.get("altman_z"), result.get("piotroski_f"),
+        result["ticker"], result.get("altman_z"), result.get("altman_z2"),
+        result.get("piotroski_f"),
         result.get("distress_risk_score"), result.get("risk_level"), result.get("confidence"),
         json.dumps(result.get("primary_drivers", [])),
         json.dumps(result.get("warning_signals", [])),

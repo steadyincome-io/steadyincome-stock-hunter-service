@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "src
 
 from stock_hunter.schema import init_db, migrate_db
 from stock_hunter.distress_analytics import (
+    compute_altman_z_double_prime,
     compute_beneish_m,
     compute_cash_runway_months,
     compute_distress,
@@ -119,6 +120,43 @@ def test_beneish_flags_high_accrual_profile():
     assert compute_beneish_m(current, None)["value"] is None
 
 
+def test_altman_z_double_prime_formula():
+    current = {
+        "total_assets_usd": 1000,
+        "total_liabilities_usd": 500,
+        "current_assets_usd": 300,
+        "current_liabilities_usd": 200,
+        "retained_earnings_usd": 100,
+        "operating_income_usd": 80,
+        "stockholders_equity_usd": 500,
+    }
+    # X1=0.10, X2=0.10, X3=0.08, X4=1.00
+    # 6.56*0.10 + 3.26*0.10 + 6.72*0.08 + 1.05*1.00 = 2.5696 -> 2.57
+    assert compute_altman_z_double_prime(current) == 2.57
+
+    # Missing total_liabilities -> derive from assets - equity.
+    derived = {
+        "total_assets_usd": 1000,
+        "stockholders_equity_usd": 400,
+        "current_assets_usd": 300,
+        "current_liabilities_usd": 200,
+        "retained_earnings_usd": 100,
+        "operating_income_usd": 80,
+    }
+    # X1=0.10, X2=0.10, X3=0.08, X4=400/600=0.6667
+    # 0.656 + 0.326 + 0.5376 + 0.70 = 2.2196 -> 2.22
+    assert compute_altman_z_double_prime(derived) == 2.22
+
+    # Missing the two balance-sheet anchors -> no score.
+    assert compute_altman_z_double_prime({"total_assets_usd": 1000}) is None
+
+    # Fewer than 3 usable components -> no score (assets+liabilities present,
+    # but no working-capital/RE/EBIT/equity detail).
+    assert compute_altman_z_double_prime(
+        {"total_assets_usd": 1000, "total_liabilities_usd": 500}
+    ) is None
+
+
 def test_compute_and_store_section_a(cursor):
     ticker = "TESTA"
     cursor.execute(
@@ -177,6 +215,7 @@ def test_compute_and_store_section_a(cursor):
     result = compute_distress(cursor, ticker, market_cap_usd=500)
 
     assert result["altman_z"] is not None
+    assert result["altman_z2"] is not None
     assert result["beneish_m"] is not None
     assert result["beneish_flag"] == 1
     assert result["interest_coverage"] == 0.5
@@ -191,13 +230,14 @@ def test_compute_and_store_section_a(cursor):
 
     store_distress_score(cursor, result)
     row = cursor.execute(
-        "SELECT beneish_m, fundamental_health_score, health_level, components_json "
+        "SELECT altman_z2, beneish_m, fundamental_health_score, health_level, components_json "
         "FROM distress_scores WHERE ticker = ?", (ticker,)
     ).fetchone()
-    assert row[0] == result["beneish_m"]
-    assert row[1] == result["fundamental_health_score"]
-    assert row[2] == result["health_level"]
-    assert "health_notes" in row[3]
+    assert row[0] == result["altman_z2"]
+    assert row[1] == result["beneish_m"]
+    assert row[2] == result["fundamental_health_score"]
+    assert row[3] == result["health_level"]
+    assert "health_notes" in row[4]
 
 
 def test_section_c_downside_signals(cursor):

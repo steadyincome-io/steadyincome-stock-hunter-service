@@ -69,9 +69,11 @@ export const QUERIES = {
       END AS price_decay,
       ds.quality_score, ds.investment_score, ds.risk_score, ds.insider_sentiment_score,
       ds.drawdown_opportunity_score, ds.distress_risk_level, ds.valuation_tier, ds.investment_verdict,
+      dsc.altman_z, dsc.altman_z2,
       ds.updated_at
     FROM universe u
     LEFT JOIN daily_snapshot ds ON ds.ticker = u.ticker
+    LEFT JOIN distress_scores dsc ON dsc.ticker = u.ticker
     LEFT JOIN price_bounds pb ON pb.ticker = u.ticker
     WHERE u.status = 'active'
     ORDER BY u.ticker

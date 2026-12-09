@@ -193,6 +193,22 @@ Altman Z = 1.2×X1 + 1.4×X2 + 3.3×X3 + 0.6×X4 + 1.0×X5
 Requires at least 3 of the 5 components to be computable, else `null` ("Insufficient data").
 Note: designed for non-financial firms — reads structurally low for banks/insurers.
 
+**Altman Z″-score** (non-manufacturer variant, stored as `distress_scores.altman_z2`):
+```
+X1 = (current_assets - current_liabilities) / total_assets
+X2 = retained_earnings / total_assets
+X3 = operating_income / total_assets
+X4 = book_equity / total_liabilities        # book equity, not market cap
+Altman Z″ = 6.56×X1 + 3.26×X2 + 6.72×X3 + 1.05×X4
+```
+Drops the asset-turnover term and swaps market cap for book equity — the right calibration for
+non-manufacturers (tech, utilities, telecoms, services, REITs) whose sales/assets are structurally
+low. When `total_liabilities_usd` is missing from XBRL, liabilities are derived as
+`total_assets - book_equity`. Zones: **>2.6 safe**, **1.1–2.6 grey**, **<1.1 distress**; requires at
+least 3 of the 4 components. This variant is reported for reference (ticker page + Market Overview
+snapshot table) and does **not** change `distress_risk_score` or `fundamental_health_score` — the
+original Z remains the scored input for backwards compatibility.
+
 **Piotroski F-score** (0–9; each of the 9 pass/fail criteria below only counts if both years of data
 exist; the final score is scaled to a 0–9 range by the fraction actually evaluable):
 1. Positive ROA (net income / total assets)
@@ -648,6 +664,12 @@ PYTHONPATH=src python -m stock_hunter.premium_screener --strategy put_credit_spr
 
 # Sell strikes further/closer to the money, and a wider/narrower credit spread
 PYTHONPATH=src python -m stock_hunter.premium_screener --strategy put_credit_spread --short-otm-pct 0.08 --spread-width-strikes 3
+
+# Volatility-normalized short strike: a 15-delta put instead of a flat 5% OTM
+PYTHONPATH=src python -m stock_hunter.premium_screener --strategy put_credit_spread --short-strike-method delta --short-delta 0.15
+
+# One-sigma short strike, and $10-wide ETF spreads whose long leg is picked by open interest
+PYTHONPATH=src python -m stock_hunter.premium_screener --strategy put_credit_spread --short-strike-method sigma --short-sigma 1.0 --spread-width-mode etf --fixed-spread-width 10
 ```
 
 What it does, in order (this is the actual execution order -- the code's own step numbering matches):
@@ -685,14 +707,16 @@ What it does, in order (this is the actual execution order -- the code's own ste
    blows up.
 4. **Options chain check** -- pulls an expiration near a 10-day soft target (4-20 days out) via
    `yfinance`, then:
-   - **cash_secured_put / covered_call** (single leg): picks a strike `--short-otm-pct` (default 5%)
-     out-of-the-money -- below current price for puts, above for calls -- rather than at-the-money.
-     If no strike there clears `--min-premium-pct-of-strike` (the ROI%% floor, default 0.5%) even after
-     walking toward the money, retries a later expiration (up to 20 days out) before giving up on the
-     ticker entirely.
-   - **put_credit_spread** (two legs): sells that same OTM strike, then buys a further-out-of-the-money
+   - **cash_secured_put / covered_call** (single leg): picks a strike out-of-the-money -- below current
+     price for puts, above for calls -- rather than at-the-money, using `--short-strike-method`
+     (`otm_pct`, `sigma`, or `delta`; see "Short-strike selection" below). If no strike there clears
+     `--min-premium-pct-of-strike` (the ROI%% floor, default 0.5%) even after walking toward the money,
+     retries a later expiration (up to 20 days out) before giving up on the ticker entirely.
+   - **put_credit_spread** (two legs): sells that same short strike, then buys a further-out-of-the-money
      protective put -- how far is sized **dynamically off the short leg's own IV**, not a fixed strike
-     count (see "Dynamic spread width" below for the exact formula), then reports full spread
+     count (see "Dynamic spread width" below for the exact formula), or as a **fixed dollar width**
+     under `--spread-width-mode fixed/etf` (see "Fixed-width / ETF spread mode"). Fixed-width mode also
+     chooses the long leg by open interest. Full spread
      economics priced off a **conservative bid/ask fill** (sell the short leg at its bid, buy the long
      leg at its ask) as the primary `Credit`/`MaxLoss`/`RoR%`/`BrkEven` figures -- not the more
      optimistic mid-price, which assumes a fill you might not actually get. The mid-price value is
@@ -820,6 +844,38 @@ with no viable strike found. Which candidates walked, and how far, is shown in a
 of the report so it's never silent. `put_credit_spread` doesn't need this -- its own non-positive-credit
 check already serves a similar purpose.
 
+**Short-strike selection (`--short-strike-method`, default `otm_pct`):** the short leg used to be
+chosen only by a flat `--short-otm-pct` distance (5% OTM by default), which quietly means very
+different risk on different names: 5% OTM is roughly 1.0+ standard deviations on a 15%-IV utility and
+only ~0.4 sigma on a 60%-IV growth stock. Two volatility-aware alternatives are available:
+
+- `sigma` -- target `--short-sigma` (default 1.0) IV-implied standard deviations OTM, using the
+  chain's ATM implied volatility as the reference vol:
+  ```
+  target_price = spot -/+ spot * (ATM IV / 100) * sqrt(days_to_expiration / 365) * --short-sigma
+  ```
+- `delta` -- target `--short-delta` (default 0.15, i.e. a "15-delta put"), computing each strike's own
+  Black-Scholes delta from its own IV and picking the strike closest to the target. This is the
+  convention options desks quote and the one that accounts for skew (OTM puts usually carry higher IV
+  than ATM).
+
+Both fall back to the flat `--short-otm-pct` method when IV is missing, and the report's `Delta` and
+`Sig` columns show the risk the chosen strike actually represents. `otm_pct` remains the default so
+existing runs are unchanged.
+
+**Fixed-width / ETF spread mode (`--spread-width-mode`, default `expected_move`):** `expected_move`
+keeps the IV-scaled width described below. `fixed` uses `--fixed-spread-width` (dollars) for every
+ticker. `etf` applies that fixed width only to `universe.asset_type = 'ETF'` and the expected-move
+width to stocks. This exists because broad-index chains have wide strike spacing and deep-OTM strikes
+with thin open interest: the IV-scaled width often lands on a long leg with only a handful of
+contracts, which then fails the OI floor even though a nearby strike is extremely liquid. In
+`fixed`/`etf` mode the long leg is therefore chosen **by open interest** inside a
+`+/-LONG_LEG_WIDTH_TOLERANCE` (25%) band around the target width, rather than by exact arithmetic
+distance -- e.g. a target $10 width will pick an $11-wide strike with 5,000 OI over a $10-wide strike
+with 10 OI. When `--fixed-spread-width` is unset, the width auto-tiers to **$5 for an underlying under
+$100 and $10 above**. Which candidates used a fixed width, and the long-leg OI that drove the choice,
+is shown in a "Fixed-width spreads" report section.
+
 **Dynamic spread width (`put_credit_spread` only, `--expected-move-width-fraction`, default 0.35):**
 the protective long leg's distance from the short leg used to be a fixed strike count
 (`--spread-width-strikes`) regardless of how volatile the underlying actually was -- the same width for
@@ -923,6 +979,68 @@ concentration check (e.g. "AI capex exposure" spanning multiple GICS sectors) be
 concentration signal above, no true IV Rank (see above), and `yfinance`'s implied volatility/earnings-
 calendar/VIX data can occasionally be stale or missing for a given ticker (the screener logs and skips
 or fails open rather than failing the whole run).
+
+## Daily dip scanner (`-4% over 5 sessions -> 15-delta put spread`)
+
+`dip_scanner.py` operationalizes the backtest result that a 7DTE, 15-delta put credit spread entered
+after a **4%+ five-session drop** won ~98% of the time with a 50% take-profit on the names below.
+It is a screening tool, not investment advice or an order router: every plan is built from the live
+option chain at runtime, and the historical win rate is a backtest statistic, not a promise.
+
+```bash
+# Full watchlist (the names the rule was validated on)
+./scripts/scan_dip_watchlist.sh
+
+# Only print names currently triggering (cron/Discord-friendly)
+./scripts/scan_dip_watchlist.sh --alert-only
+
+# Machine-readable output
+./scripts/scan_dip_watchlist.sh --json > /tmp/dip_scan.json
+
+# Custom universe / looser trigger / longer expiration
+./scripts/scan_dip_watchlist.sh --tickers IWM,QQQ,KO --threshold -3.5 --dte 10
+
+# Build a plan for every name, not just signals (slower: one chain pull per name)
+./scripts/scan_dip_watchlist.sh --plan-all
+```
+
+Default watchlist: **KO, PEP, MO, KMB, JNJ, MRK, ABBV, MCD, WMT, CL, T, VZ, PFE, IWM, QQQ, XLK,
+SCHD, VWO**. Utilities (D, AEP, SO, DUK, XEL), O, VNQ and energy/EM cyclicals are intentionally
+excluded: in the same 5-year test a 4% weekly drop in those names tended to persist rather than
+mean-revert. Override with `--tickers` if you want to watch them anyway.
+
+What it does each run:
+
+1. Pulls adjusted daily closes (auto-adjusted, so an ex-dividend drop isn't mistaken for a selloff)
+   and computes the trailing `--lookback` (default 5) session return.
+2. Flags the name when that return is **<= `--threshold`** (default `-4.0`). The report shows
+   `SIGNAL (new)` on the first day and `SIGNAL day N` while the same selloff keeps the condition true,
+   so a persistent decline doesn't look like a fresh entry every morning.
+3. For signals, pulls the live chain and builds a defined-risk put spread:
+   - expiration nearest `--dte` (default 7 calendar days, searched within `--min-dte` 3 to
+     `--max-dte` 14);
+   - short put solved to **`--delta` 0.15** from the chain's own IVs (not a flat % OTM);
+   - long put chosen by open interest near the target width: **$5 under $100 / $10 above for ETFs**,
+     **~2% of spot for stocks** (`--width-mode auto`); if that width has a non-positive credit at a
+     realistic fill, retries half the width and then `$1`;
+   - economics use the conservative fill (`short bid - long ask`) as the primary credit, with the
+     mid-price shown for reference, plus max loss, breakeven, RoR, delta, sigma distance, open
+     interest and the 50% take-profit buy-back price;
+   - for stocks, warns when an earnings date falls inside the spread's life. ETFs skip this lookup.
+4. Repeats for the whole watchlist, then prints a status table (price, 5-day return, distance to
+   trigger, 20-day realized vol) and a plan for each signal.
+
+Run it after the US close so the signal uses a completed daily bar:
+
+```cron
+35 16 * * 1-5  /path/to/stock_hunter/scripts/scan_dip_watchlist.sh --alert-only >> /path/to/stock_hunter/logs/dip_scan.log 2>&1
+```
+
+Caveats worth repeating: the original test had only ~40 independent selloff episodes (98 signal-days
+cluster into them), mostly 2022 and 2025-2026; option prices are live chain quotes but the backtest
+priced spreads from a modeled IV surface; single-stock spreads are wider and less liquid than IWM's;
+and one max loss erases roughly 10-25 winners. Size the position off the defined max loss, not the
+win rate.
 
 ## Infra: position monitor (GCP)
 

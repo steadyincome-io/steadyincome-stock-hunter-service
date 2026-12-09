@@ -91,6 +91,35 @@ SPREAD_WIDTH_STRIKES = 2
 # more than $X") rather than a ranking preference.
 MAX_LOSS_DOLLARS_CAP = None
 
+# ---- short-strike selection -------------------------------------------------
+# How the short leg's strike is chosen. "otm_pct" preserves the original
+# behaviour (a flat --short-otm-pct below/above spot). "sigma" targets a strike
+# N standard deviations out using the chain's ATM implied volatility -- the
+# same percentage distance is a very different real-world risk on a 20%-IV
+# name than on a 60%-IV one. "delta" targets a Black-Scholes delta directly,
+# using each strike's own IV, which is the convention options desks quote.
+SHORT_STRIKE_METHOD = "otm_pct"  # otm_pct | sigma | delta
+SHORT_TARGET_SIGMA = 1.0
+SHORT_TARGET_DELTA = 0.15
+
+# ---- fixed-width / ETF spread mode -----------------------------------------
+# "expected_move" keeps the original IV-scaled width. "fixed" uses
+# --fixed-spread-width for every ticker. "etf" applies the fixed width only to
+# ETFs (universe.asset_type == "ETF") and the expected-move width to stocks,
+# because broad-index chains have wide strike spacing and deep-OTM strikes
+# with thin open interest, where the IV-scaled width tends to land on an
+# untradeable long leg. In fixed/ETF mode the long leg is chosen by open
+# interest inside a tolerance band around the target width, not by exact
+# arithmetic distance.
+SPREAD_WIDTH_MODE = "expected_move"  # expected_move | fixed | etf
+FIXED_SPREAD_WIDTH = None  # dollars; None -> auto tier (see ETF_WIDTH_*)
+ETF_WIDTH_SMALL = 5.0
+ETF_WIDTH_LARGE = 10.0
+ETF_WIDTH_PRICE_CUTOFF = 100.0
+# How far around the target width a long strike may sit and still be
+# considered when picking the leg with the best open interest.
+LONG_LEG_WIDTH_TOLERANCE = 0.25
+
 # ---- single-leg strike walk-in (cash_secured_put / covered_call) ----------
 # --short-otm-pct is only a STARTING point for single-leg strategies: broad,
 # liquid names (e.g. VOO) can have a literal $0.00 bid at a 5%-OTM strike --
@@ -665,6 +694,192 @@ def probability_finishes_otm(option_side, spot, strike, days_to_expiration, iv_p
     return round(prob_otm * 100, 1)
 
 
+def _row_iv_pct(row):
+    """Implied volatility for one option-chain row, as a percentage (32.5
+    rather than 0.325), or None when the row has no usable IV."""
+    if row is None:
+        return None
+    try:
+        iv = row.get("impliedVolatility")
+    except AttributeError:
+        return None
+    if iv is None or pd.isna(iv):
+        return None
+    iv = float(iv) * 100
+    return iv if iv > 0 else None
+
+
+def _atm_implied_vol_pct(table, current_price):
+    """ATM implied volatility as a percentage: the usable-IV strike closest to
+    spot. Used as the single reference vol for sigma-based strike selection,
+    since no strike has been chosen yet at that point."""
+    if table is None or table.empty or not current_price:
+        return None
+    usable = table[table["impliedVolatility"].notna() & (table["impliedVolatility"] > 0)]
+    source = usable if not usable.empty else table
+    source = source.copy()
+    source["_atm_distance"] = (source["strike"] - current_price).abs()
+    return _row_iv_pct(source.sort_values("_atm_distance").iloc[0])
+
+
+def option_delta(option_side, spot, strike, days_to_expiration, iv_pct, risk_free_rate=RISK_FREE_RATE):
+    """Absolute Black-Scholes delta (0-1) for one option. For puts this is
+    N(-d1), i.e. the familiar positive magnitude of the negative delta a chain
+    shows (a "15-delta put" is 0.15 here). Returns None when the inputs can't
+    support the calculation."""
+    if not spot or not strike or not days_to_expiration or not iv_pct or iv_pct <= 0:
+        return None
+    T = days_to_expiration / 365.0
+    sigma = iv_pct / 100.0
+    if T <= 0 or sigma <= 0 or spot <= 0 or strike <= 0:
+        return None
+    try:
+        d1 = (math.log(spot / strike) + (risk_free_rate + 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+    except (ValueError, ZeroDivisionError):
+        return None
+    return _normal_cdf(-d1) if option_side == "puts" else _normal_cdf(d1)
+
+
+def sigma_distance(spot, strike, days_to_expiration, iv_pct):
+    """How many IV-implied standard deviations the strike sits away from spot
+    over the option's life, using the standard expected-move formula:
+    spot * IV * sqrt(days/365). This is the number that makes a "5% OTM"
+    strike comparable across a 20%-IV utility and a 60%-IV growth name."""
+    if not spot or not strike or not days_to_expiration or not iv_pct or iv_pct <= 0:
+        return None
+    move = spot * (iv_pct / 100.0) * math.sqrt(days_to_expiration / 365.0)
+    if move <= 0:
+        return None
+    return abs(spot - strike) / move
+
+
+def select_short_strike(table, current_price, days_to_expiration, option_side,
+                        method=SHORT_STRIKE_METHOD, short_otm_pct=SHORT_LEG_OTM_PCT,
+                        target_sigma=SHORT_TARGET_SIGMA, target_delta=SHORT_TARGET_DELTA,
+                        risk_free_rate=RISK_FREE_RATE, min_open_interest=0):
+    """Pick the short leg of a spread or single-leg sale.
+
+    method="otm_pct": legacy flat-percentage strike (default, unchanged).
+    method="sigma":   strike `target_sigma` expected moves OTM, using the
+                      chain's ATM IV as the reference volatility.
+    method="delta":   strike whose |Black-Scholes delta| is closest to
+                      `target_delta`, using each strike's own IV.
+
+    `min_open_interest`, when set, keeps the search on strikes that clear the
+    liquidity floor so a delta-perfect strike nobody trades isn't selected.
+    Falls back to the flat-percentage method when sigma/delta can't be
+    computed (missing IV, no OTM strikes, etc).
+
+    Returns (row, info_dict) or (None, None).
+    """
+    if table is None or table.empty or not current_price:
+        return None, None
+    table = table.sort_values("strike").reset_index(drop=True)
+
+    otm_mask = table["strike"] < current_price if option_side == "puts" else table["strike"] > current_price
+    candidates = table[otm_mask]
+    if candidates.empty:
+        return None, None
+    if min_open_interest:
+        liquid = candidates[candidates["openInterest"].fillna(0) >= min_open_interest]
+        if not liquid.empty:
+            candidates = liquid
+
+    effective_method = method
+    row = None
+
+    if method == "sigma":
+        atm_iv = _atm_implied_vol_pct(table, current_price)
+        if atm_iv:
+            move = current_price * (atm_iv / 100.0) * math.sqrt(days_to_expiration / 365.0) * target_sigma
+            target_price = current_price - move if option_side == "puts" else current_price + move
+            row = _pick_strike_near_target(candidates, target_price)
+        else:
+            effective_method = "otm_pct"
+    elif method == "delta":
+        scored = []
+        for _, candidate in candidates.iterrows():
+            delta = option_delta(
+                option_side, current_price, float(candidate["strike"]),
+                days_to_expiration, _row_iv_pct(candidate), risk_free_rate,
+            )
+            if delta is not None:
+                # Tie-break by distance from spot so two equal-delta strikes
+                # resolve to the one closer to the money.
+                scored.append((abs(delta - target_delta), abs(float(candidate["strike"]) - current_price), candidate))
+        if scored:
+            scored.sort(key=lambda item: (item[0], item[1]))
+            row = scored[0][2]
+        else:
+            effective_method = "otm_pct"
+
+    if row is None:
+        target_price = current_price * (1 - short_otm_pct) if option_side == "puts" else current_price * (1 + short_otm_pct)
+        row = _pick_strike_near_target(candidates, target_price)
+
+    strike = float(row["strike"])
+    iv_pct = _row_iv_pct(row)
+    delta = option_delta(option_side, current_price, strike, days_to_expiration, iv_pct, risk_free_rate)
+    sig = sigma_distance(current_price, strike, days_to_expiration, iv_pct)
+    info = {
+        "strike_method": effective_method,
+        "strike_method_requested": method,
+        "short_delta": round(delta, 3) if delta is not None else None,
+        "short_sigma_distance": round(sig, 2) if sig is not None else None,
+        "short_otm_pct": round(abs(current_price - strike) / current_price * 100, 2),
+    }
+    return row, info
+
+
+def _resolve_fixed_width(fixed_spread_width, current_price):
+    """Dollar width for fixed-width mode. An explicit --fixed-spread-width
+    always wins; otherwise auto-tier: $5 for ETFs under $100 and $10 above,
+    which keeps the width meaningful without swallowing a cheap ETF whole."""
+    if fixed_spread_width is not None and fixed_spread_width > 0:
+        return float(fixed_spread_width)
+    return ETF_WIDTH_SMALL if current_price < ETF_WIDTH_PRICE_CUTOFF else ETF_WIDTH_LARGE
+
+
+def pick_long_strike_by_oi(table, short_idx, target_width, min_open_interest=0,
+                           width_tolerance=LONG_LEG_WIDTH_TOLERANCE):
+    """Choose the protective long leg near `target_width` away from the short
+    strike, preferring the strike with the most open interest inside a
+    +/-width_tolerance band around that width. This is what makes fixed-width
+    ETF spreads usable: the arithmetic "exactly $10 lower" strike is often a
+    dead contract, while a strike $11 lower can carry thousands of contracts
+    of open interest.
+
+    Falls back to the strike closest to the target width when nothing in the
+    band is liquid (the caller's OI floor will then reject it explicitly
+    rather than silently picking a dead leg).
+    Returns an integer index into `table`, or None.
+    """
+    if table is None or table.empty:
+        return None
+    short_strike = float(table.iloc[short_idx]["strike"])
+    options = []
+    for idx in range(short_idx - 1, -1, -1):
+        width = short_strike - float(table.iloc[idx]["strike"])
+        if width <= 0:
+            continue
+        oi = int(table.iloc[idx]["openInterest"]) if pd.notna(table.iloc[idx]["openInterest"]) else 0
+        options.append((idx, width, oi))
+    if not options:
+        return None
+
+    low, high = target_width * (1 - width_tolerance), target_width * (1 + width_tolerance)
+    band = [item for item in options if low <= item[1] <= high and item[2] >= min_open_interest]
+    if band:
+        band.sort(key=lambda item: (-item[2], abs(item[1] - target_width)))
+        return band[0][0]
+
+    # Nothing in the width band is liquid enough. Keep the width target honest
+    # and let the caller's OI floor reject it explicitly, rather than silently
+    # doubling the width to chase a liquid strike somewhere else on the chain.
+    options.sort(key=lambda item: abs(item[1] - target_width))
+    return options[0][0]
+
+
 def fetch_live_price(ticker):
     """Latest live price via yfinance, used instead of daily_snapshot.price so
     OTM strike targeting matches the current market rather than whatever
@@ -754,12 +969,17 @@ def _pick_strike_near_target(table, target_price):
 
 def _walk_to_viable_strike(table, current_price, option_side, start_otm_pct,
                             min_premium_pct_of_strike=MIN_PREMIUM_PCT_OF_STRIKE,
-                            max_steps=MAX_STRIKE_WALK_STEPS):
+                            max_steps=MAX_STRIKE_WALK_STEPS,
+                            start_strike=None):
     """Start at `start_otm_pct` OTM (single-leg strategies only) and, if that
     strike's bid is dead or too small to be worth collecting, step one strike
     at a time toward the money (never past it -- crossing to ITM changes the
     position's whole risk character) until the bid clears `min_premium_pct_of_strike`
     of the strike price, or the money is reached without finding one.
+
+    `start_strike`, when given, overrides the percentage-derived starting
+    point -- used by sigma/delta-based selection so the walk begins at the
+    strike the chosen method actually targeted.
 
     `table` must already be sorted by strike ascending with a reset index
     (as fetch_weekly_option_snapshot prepares it).
@@ -767,11 +987,12 @@ def _walk_to_viable_strike(table, current_price, option_side, start_otm_pct,
     Returns (row, otm_pct_used, steps_walked) on success, or (None, None, None)
     if nothing between the starting strike and the money clears the floor.
     """
-    if option_side == "puts":
-        target_price = current_price * (1 - start_otm_pct)
+    if start_strike is not None:
+        start_row = _pick_strike_near_target(table, start_strike)
+    elif option_side == "puts":
+        start_row = _pick_strike_near_target(table, current_price * (1 - start_otm_pct))
     else:
-        target_price = current_price * (1 + start_otm_pct)
-    start_row = _pick_strike_near_target(table, target_price)
+        start_row = _pick_strike_near_target(table, current_price * (1 + start_otm_pct))
     idx = table.index[table["strike"] == start_row["strike"]][0]
     step_dir = 1 if option_side == "puts" else -1  # toward the money: higher strike for puts, lower for calls
 
@@ -798,24 +1019,41 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
                                   risk_free_rate=RISK_FREE_RATE, min_open_interest=MIN_OPEN_INTEREST,
                                   min_premium_pct_of_strike=MIN_PREMIUM_PCT_OF_STRIKE,
                                   expected_move_width_fraction=EXPECTED_MOVE_WIDTH_FRACTION,
-                                  max_loss_dollars=MAX_LOSS_DOLLARS_CAP):
+                                  max_loss_dollars=MAX_LOSS_DOLLARS_CAP,
+                                  short_strike_method=SHORT_STRIKE_METHOD,
+                                  short_target_sigma=SHORT_TARGET_SIGMA,
+                                  short_target_delta=SHORT_TARGET_DELTA,
+                                  spread_width_mode=SPREAD_WIDTH_MODE,
+                                  fixed_spread_width=FIXED_SPREAD_WIDTH,
+                                  asset_type=None,
+                                  soft_target_days=SOFT_TARGET_DAYS,
+                                  min_dte_days=MIN_DTE_DAYS,
+                                  max_dte_days=MAX_DTE_DAYS):
     """Pick an expiration near SOFT_TARGET_DAYS out for a 'weekly' (single-leg
     strategies retry later expirations up to MAX_DTE_DAYS if the closer ones
     all fail the ROI floor; put_credit_spread tries only the single nearest one).
 
     For single-leg strategies (cash_secured_put, covered_call), targets a
-    strike out-of-the-money by `short_otm_pct` (below current price for puts,
-    above for calls) rather than pure at-the-money, matching how these are
-    normally sold. For put_credit_spread, the protective long leg's distance
+    strike out-of-the-money rather than pure at-the-money, matching how these
+    are normally sold. The short strike can be selected three ways (see
+    `short_strike_method`): a flat `short_otm_pct` (legacy default), a
+    volatility-normalized `target_sigma` distance, or a Black-Scholes
+    `target_delta`. For put_credit_spread, the protective long leg's distance
     from the short leg is sized dynamically off the short leg's own IV (an
     "expected move" calculation, see EXPECTED_MOVE_WIDTH_FRACTION) rather
     than a fixed strike count, falling back to `spread_width_strikes` only
-    when IV is unavailable. Economics are priced off a conservative bid/ask
-    fill (sell the short leg at its bid, buy the long leg at its ask) rather
-    than the more optimistic mid-price -- that's the realistic price a
-    marketable limit order could expect to get filled at, not what you'd get
-    in a best-case scenario. Also attaches a Black-Scholes
-    probability-of-finishing-OTM estimate to every candidate.
+    when IV is unavailable. In `spread_width_mode="fixed"` (or `"etf"` for
+    asset_type == "ETF") a fixed dollar width is used instead and the long
+    leg is chosen by open interest within a tolerance band around that width.
+    The expiration window defaults to the screener's 10-day soft target within
+    4-20 days, but `soft_target_days` / `min_dte_days` / `max_dte_days` let a
+    caller (e.g. the dip scanner) target a different horizon such as 7DTE.
+    Economics are priced off a conservative bid/ask fill (sell the short leg
+    at its bid, buy the long leg at its ask) rather than the more optimistic
+    mid-price -- that's the realistic price a marketable limit order could
+    expect to get filled at, not what you'd get in a best-case scenario. Also
+    attaches a Black-Scholes probability-of-finishing-OTM estimate to every
+    candidate.
 
     Returns (snapshot_dict, None) on success, or (None, reason_str) when no
     usable weekly expiration/contract(s)/viable spread can be found.
@@ -831,9 +1069,13 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
             # Single-leg: try candidate expirations nearest-to-soft-target
             # first, falling back to a later one (up to MAX_DTE_DAYS) if the
             # closer ones all fail the ROI floor -- see _candidate_weekly_expirations.
-            candidates = _candidate_weekly_expirations(stock)
+            candidates = _candidate_weekly_expirations(
+                stock, soft_target_days, min_dte_days, max_dte_days
+            )
             if not candidates:
-                return None, f"No weekly expiration ({MIN_DTE_DAYS}-{MAX_DTE_DAYS} days out) available"
+                return None, (
+                    f"No weekly expiration ({min_dte_days}-{max_dte_days} days out) available"
+                )
 
             last_reason = None
             for exp_idx, (target_exp, target_days) in enumerate(candidates):
@@ -845,14 +1087,24 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
                     continue
                 table = table.sort_values("strike").reset_index(drop=True)
 
-                short_target_price = current_price * (1 - short_otm_pct) if option_side == "puts" else current_price * (1 + short_otm_pct)
+                short_row, strike_info = select_short_strike(
+                    table, current_price, target_days, option_side,
+                    method=short_strike_method, short_otm_pct=short_otm_pct,
+                    target_sigma=short_target_sigma, target_delta=short_target_delta,
+                    risk_free_rate=risk_free_rate, min_open_interest=min_open_interest,
+                )
                 contract, otm_pct_used, steps_walked = _walk_to_viable_strike(
                     table, current_price, option_side, short_otm_pct,
                     min_premium_pct_of_strike=min_premium_pct_of_strike,
+                    start_strike=float(short_row["strike"]) if short_row is not None else None,
                 )
                 if contract is None:
+                    start_desc = (
+                        f"{short_otm_pct * 100:.1f}% OTM" if short_strike_method == "otm_pct"
+                        else f"the {short_strike_method}-selected strike"
+                    )
                     last_reason = (
-                        f"No strike between {short_otm_pct * 100:.1f}% OTM and the money cleared the "
+                        f"No strike from {start_desc} toward the money cleared the "
                         f"{min_premium_pct_of_strike * 100:.2f}%-of-strike (ROI) floor at {target_exp} ({target_days}d)"
                     )
                     continue
@@ -896,14 +1148,17 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
                     "otm_pct_requested": round(short_otm_pct * 100, 1),
                     "strike_walk_steps": steps_walked,
                     "expiration_walk_steps": exp_idx,
+                    **(strike_info or {}),
                 }, None
 
             warning(f"{ticker}: {last_reason or 'no viable single-leg contract found in the expiration window'}")
             return None, last_reason or "No viable contract found in the expiration window"
 
-        target_exp, target_days = _find_weekly_expiration(stock)
+        target_exp, target_days = _find_weekly_expiration(
+            stock, soft_target_days, min_dte_days, max_dte_days
+        )
         if target_exp is None:
-            return None, f"No weekly expiration ({MIN_DTE_DAYS}-{MAX_DTE_DAYS} days out) available"
+            return None, f"No weekly expiration ({min_dte_days}-{max_dte_days} days out) available"
 
         throttle_yfinance()
         chain = stock.option_chain(target_exp)
@@ -912,21 +1167,34 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
             return None, f"No {option_side} contracts available for the nearest weekly expiration"
         table = table.sort_values("strike").reset_index(drop=True)
 
-        # OTM target: below current price for puts, above for calls.
-        if option_side == "puts":
-            short_target_price = current_price * (1 - short_otm_pct)
-        else:
-            short_target_price = current_price * (1 + short_otm_pct)
-
+        # Short-strike selection: flat % OTM (legacy), IV-normalized sigma,
+        # or delta-targeted -- see select_short_strike.
         if strategy_key == "put_credit_spread":
-            short_row = _pick_strike_near_target(table, short_target_price)
+            short_row, strike_info = select_short_strike(
+                table, current_price, target_days, option_side,
+                method=short_strike_method, short_otm_pct=short_otm_pct,
+                target_sigma=short_target_sigma, target_delta=short_target_delta,
+                risk_free_rate=risk_free_rate, min_open_interest=min_open_interest,
+            )
+            if short_row is None:
+                return None, "No out-of-the-money strike available for the short leg"
             short_idx = table.index[table["strike"] == short_row["strike"]][0]
             short_strike = float(short_row["strike"])
-            iv_pct = float(short_row["impliedVolatility"]) * 100 if pd.notna(short_row["impliedVolatility"]) else None
+            iv_pct = _row_iv_pct(short_row)
             short_bid = float(short_row["bid"]) if pd.notna(short_row["bid"]) else 0.0
             short_ask = float(short_row["ask"]) if pd.notna(short_row["ask"]) else 0.0
 
-            if iv_pct is not None and iv_pct > 0:
+            use_fixed_width = (
+                spread_width_mode == "fixed"
+                or (spread_width_mode == "etf" and (asset_type or "").strip().upper() == "ETF")
+            )
+
+            if use_fixed_width:
+                expected_move_dollars = None
+                width_target_dollars = _resolve_fixed_width(fixed_spread_width, current_price)
+                width_basis = "fixed_width_etf" if spread_width_mode == "etf" else "fixed_width"
+                long_idx = pick_long_strike_by_oi(table, short_idx, width_target_dollars, min_open_interest)
+            elif iv_pct is not None and iv_pct > 0:
                 expected_move_dollars = short_strike * (iv_pct / 100) * math.sqrt(target_days / 365)
                 width_target_dollars = expected_move_dollars * expected_move_width_fraction
                 width_basis = "dynamic"
@@ -939,11 +1207,16 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
                 width_basis = "fixed"
                 long_idx = short_idx - spread_width_strikes
 
-            if long_idx < 0:
+            if long_idx is None or long_idx < 0:
                 if width_basis == "dynamic":
                     reason = (
                         f"Not enough strikes below the short leg to reach the IV-based width target "
                         f"(${width_target_dollars:.2f}, from a ${expected_move_dollars:.2f} expected move)"
+                    )
+                elif width_basis in ("fixed_width", "fixed_width_etf"):
+                    reason = (
+                        f"Not enough strikes below the short leg to build a "
+                        f"${width_target_dollars:.2f}-wide spread"
                     )
                 else:
                     reason = f"Not enough strikes below the short leg to build a {spread_width_strikes}-strike-wide spread (IV unavailable)"
@@ -1007,7 +1280,12 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
             if net_credit <= 0:
                 # Not a viable credit spread at a realistic fill -- this
                 # strike/width combination would cost money to open, not earn it.
-                reason = f"{short_strike}/{long_strike} put spread has non-positive credit at a realistic bid/ask fill ({net_credit})"
+                # Mid credit is included so a rejection caused by a wide
+                # bid/ask is distinguishable from a genuinely bad strike.
+                reason = (
+                    f"{short_strike}/{long_strike} put spread has non-positive credit "
+                    f"at a realistic bid/ask fill ({net_credit}; mid {mid_credit})"
+                )
                 warning(f"{ticker}: {reason}, skipping as not viable")
                 return None, reason
 
@@ -1043,6 +1321,8 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
                 "expected_move_dollars": round(expected_move_dollars, 2) if expected_move_dollars is not None else None,
                 "width_target_dollars": round(width_target_dollars, 2) if width_target_dollars is not None else None,
                 "trimmed_for_max_loss_cap": trimmed_for_max_loss_cap,
+                "asset_type": asset_type,
+                **(strike_info or {}),
             }, None
 
         # Single-leg strategies (cash_secured_put, covered_call) never reach
@@ -1369,7 +1649,10 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
                   show_day_of_week_backtest=True, min_premium_pct_of_strike=MIN_PREMIUM_PCT_OF_STRIKE,
                   expected_move_width_fraction=EXPECTED_MOVE_WIDTH_FRACTION,
                   max_loss_dollars=MAX_LOSS_DOLLARS_CAP, fomc_lookahead_days=FOMC_LOOKAHEAD_DAYS,
-                  show_news_sentiment=True, ignore_fomc_gate=False):
+                  show_news_sentiment=True, ignore_fomc_gate=False,
+                  short_strike_method=SHORT_STRIKE_METHOD, short_target_sigma=SHORT_TARGET_SIGMA,
+                  short_target_delta=SHORT_TARGET_DELTA, spread_width_mode=SPREAD_WIDTH_MODE,
+                  fixed_spread_width=FIXED_SPREAD_WIDTH):
     if strategy_key not in STRATEGIES:
         raise ValueError(f"Unknown strategy '{strategy_key}'. Choose from: {list(STRATEGIES)}")
 
@@ -1496,6 +1779,9 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
             min_premium_pct_of_strike=min_premium_pct_of_strike,
             expected_move_width_fraction=expected_move_width_fraction,
             max_loss_dollars=max_loss_dollars,
+            short_strike_method=short_strike_method, short_target_sigma=short_target_sigma,
+            short_target_delta=short_target_delta, spread_width_mode=spread_width_mode,
+            fixed_spread_width=fixed_spread_width, asset_type=row.get("asset_type"),
         )
         if option_snapshot is None:
             rejections[ticker] = reason or "No usable weekly option data"
@@ -1678,17 +1964,41 @@ def _print_news_sentiment_detail(candidates):
             print(f"      -- {label}: {theme['evidence']}")
 
 
+def _print_strike_selection_detail(candidates):
+    """Notes which candidates had to fall back from the requested sigma/delta
+    strike method to the flat --short-otm-pct one (usually missing IV), so the
+    fallback is never silent."""
+    fallback = [r for r in candidates if r.get("strike_method_requested") not in (None, "otm_pct")
+                and r.get("strike_method") == "otm_pct"]
+    if not fallback:
+        return
+    print()
+    print("Strike selection fell back to --short-otm-pct (requested method had no usable IV/strikes):")
+    for r in fallback:
+        print(f"  {r['ticker']}: requested {r['strike_method_requested']}, used otm_pct "
+              f"({r.get('short_otm_pct')}% OTM)")
+
+
 def _print_spread_width_detail(candidates):
-    """put_credit_spread only: notes which candidates fell back to the fixed
-    --spread-width-strikes count because the short leg's IV was unavailable,
-    instead of the normal IV-based dynamic width -- and separately, which
-    candidates got narrowed below their width target by --max-loss-dollars."""
+    """put_credit_spread only: notes which candidates used a fixed-width basis
+    (explicit --spread-width-mode, or the IV-unavailable fallback) instead of
+    the normal IV-based dynamic width -- and separately, which candidates got
+    narrowed below their width target by --max-loss-dollars."""
     fallback = [r for r in candidates if r.get("width_basis") == "fixed"]
     if fallback:
         print()
         print("Width basis (IV unavailable for these -- used the fixed --spread-width-strikes fallback instead of the dynamic IV-based width):")
         for r in fallback:
             print(f"  {r['ticker']}")
+
+    fixed = [r for r in candidates if r.get("width_basis") in ("fixed_width", "fixed_width_etf")]
+    if fixed:
+        print()
+        print("Fixed-width spreads (long leg chosen by open interest within a tolerance band):")
+        for r in fixed:
+            mode = "ETF mode" if r.get("width_basis") == "fixed_width_etf" else "fixed mode"
+            print(f"  {r['ticker']}: {r['spread_width']:.2f}-wide ({mode}, target ${r.get('width_target_dollars')}), "
+                  f"long-leg OI {r.get('long_open_interest')}")
 
     capped = [r for r in candidates if r.get("trimmed_for_max_loss_cap")]
     if capped:
@@ -1831,11 +2141,13 @@ def _print_spread_report(candidates):
         f"{'CurrDD%':>8}{'AvgDD%':>7}{'Lo52wGap%':>10}{'Trend':>7}{'PBK':>8}"
         f"{'#Sellers':>9}{'InsSel$M':>9}{'ConcRisk':>9}{'ShortFlt%':>10}"
         f"{'Exp':>12}{'Short':>7}{'Long':>7}{'Width':>7}{'Credit':>8}{'MidCr':>7}"
-        f"{'MaxLoss':>9}{'RoR%':>7}{'BrkEven':>9}{'IV%':>7}{'ProbOTM%':>9}"
+        f"{'MaxLoss':>9}{'RoR%':>7}{'BrkEven':>9}{'IV%':>7}{'Delta':>7}{'Sig':>6}{'ProbOTM%':>9}"
     )
     print(header)
     print("-" * len(header))
     for r in candidates:
+        delta_txt = f"{r['short_delta']:>7.2f}" if r.get("short_delta") is not None else f"{'-':>7}"
+        sigma_txt = f"{r['short_sigma_distance']:>6.2f}" if r.get("short_sigma_distance") is not None else f"{'-':>6}"
         print(
             f"{_ticker_label(r):<8}{(r.get('edge_score') if r.get('edge_score') is not None else 0):>7.1f}  "
             f"{(r['sector'] or '')[:9]:<11}{r['price']:>9.2f}"
@@ -1850,6 +2162,7 @@ def _print_spread_report(candidates):
             f"{r['net_credit']:>8.2f}{r['mid_credit']:>7.2f}{r['max_loss']:>9.2f}"
             f"{(r.get('return_on_risk_pct') or 0):>7.1f}{r['breakeven']:>9.2f}"
             f"{(r.get('implied_volatility_pct') or 0):>7.1f}"
+            f"{delta_txt}{sigma_txt}"
             f"{(r.get('confidence_pct') if r.get('confidence_pct') is not None else 0):>9.1f}"
         )
     print()
@@ -1872,15 +2185,21 @@ def _print_spread_report(candidates):
     print("Short = short put strike (sold), Long = protective put strike (bought), Width = strike distance --")
     print("sized dynamically off the short leg's own IV-implied expected move (--expected-move-width-fraction,")
     print("default 0.35), not a fixed strike count; falls back to --spread-width-strikes only when IV is")
-    print("unavailable (see the Width basis detail below if any candidate used the fallback).")
+    print("unavailable (see the Width basis detail below if any candidate used the fallback). With")
+    print("--spread-width-mode fixed/etf the width is a fixed dollar amount instead, and the long leg is")
+    print("chosen by open interest inside a tolerance band around that width (see the Width basis detail).")
     print("Credit = net credit at a realistic bid/ask fill (sell short at bid, buy long at ask) -- the primary,")
     print("conservative figure everything else here is computed from. MidCr = what a mid-to-mid fill would give,")
     print("shown only as an upside reference, not what you should plan around. MaxLoss = width - Credit,")
     print("RoR% = max profit / max loss (both on the Credit basis), BrkEven = short strike - Credit.")
+    print("Delta = |Black-Scholes delta| of the short leg (0.15 = a '15-delta' put), Sig = how many IV-implied")
+    print("standard deviations the short strike sits OTM over the trade's life. Both are the same risk measured")
+    print("two ways; a flat 5% OTM strike is ~0.6-0.8 sigma on a low-IV name and ~0.3-0.4 sigma on a high-IV one.")
     print("ProbOTM% = Black-Scholes model estimate of the probability the short strike finishes out-of-the-money")
     print("at expiration (using the contract's own implied volatility) -- a model estimate, not a guarantee.")
     if any(r.get("price_source", "live") != "live" for r in candidates):
         print("* price is the stored daily_snapshot value, not a live quote (yfinance fetch failed for this ticker).")
+    _print_strike_selection_detail(candidates)
     _print_concentration_detail(candidates)
     _print_spread_width_detail(candidates)
     _print_dcf_detail(candidates)
@@ -1943,6 +2262,25 @@ if __name__ == "__main__":
                               "evaluate the entire eligible universe")
     parser.add_argument("--short-otm-pct", type=float, default=SHORT_LEG_OTM_PCT,
                          help="How far OTM to target the short leg, e.g. 0.05 = 5%% below price for puts, above for calls")
+    parser.add_argument("--short-strike-method", choices=["otm_pct", "sigma", "delta"], default=SHORT_STRIKE_METHOD,
+                         help="How to choose the short leg: otm_pct (flat --short-otm-pct, legacy default), sigma "
+                              "(a volatility-normalized distance using ATM IV), or delta (a Black-Scholes delta "
+                              "target using each strike's own IV). Sigma/delta fall back to otm_pct when IV is "
+                              "missing")
+    parser.add_argument("--short-sigma", type=float, default=SHORT_TARGET_SIGMA,
+                         help="--short-strike-method sigma only: how many IV-implied standard deviations OTM the "
+                              "short strike should sit (default 1.0)")
+    parser.add_argument("--short-delta", type=float, default=SHORT_TARGET_DELTA,
+                         help="--short-strike-method delta only: target |delta| for the short leg (default 0.15, "
+                              "i.e. a 15-delta put)")
+    parser.add_argument("--spread-width-mode", choices=["expected_move", "fixed", "etf"], default=SPREAD_WIDTH_MODE,
+                         help="put_credit_spread only: expected_move (default, IV-scaled width), fixed (use "
+                              "--fixed-spread-width for every ticker), or etf (fixed width for ETFs only, "
+                              "expected-move width for stocks). Fixed/ETF modes also pick the long leg by open "
+                              "interest around the target width")
+    parser.add_argument("--fixed-spread-width", type=float, default=FIXED_SPREAD_WIDTH,
+                         help="put_credit_spread only: dollar width for --spread-width-mode fixed/etf. Default: "
+                              "auto-tier ($5 for an under-$100 underlying, else $10)")
     parser.add_argument("--expected-move-width-fraction", type=float, default=EXPECTED_MOVE_WIDTH_FRACTION,
                          help="put_credit_spread only: protective long leg's distance from the short leg, as a "
                               "fraction of the short leg's own IV-implied expected move over the trade's life "
@@ -2004,6 +2342,11 @@ if __name__ == "__main__":
         max_picks=args.max_picks,
         pool_size=args.pool_size,
         short_otm_pct=args.short_otm_pct,
+        short_strike_method=args.short_strike_method,
+        short_target_sigma=args.short_sigma,
+        short_target_delta=args.short_delta,
+        spread_width_mode=args.spread_width_mode,
+        fixed_spread_width=args.fixed_spread_width,
         spread_width_strikes=args.spread_width_strikes,
         expected_move_width_fraction=args.expected_move_width_fraction,
         max_loss_dollars=args.max_loss_dollars,

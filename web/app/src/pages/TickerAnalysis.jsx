@@ -211,6 +211,9 @@ const STAT_INFO = {
   netIncome: "Net income reported in the same 10-K filing.",
   fcfYield: "Free cash flow divided by market cap, from yfinance fundamentals.",
   debtToEquity: "Total debt divided by stockholders' equity, both from the latest 10-K's XBRL data.",
+  altmanZ2: (isETF) =>
+    "Altman Z''-score, the non-manufacturer variant (distress_analytics.compute_altman_z_double_prime): 6.56x(working capital/assets) + 3.26x(retained earnings/assets) + 6.72x(operating income/assets) + 1.05x(book equity/total liabilities). Drops the asset-turnover term and uses book equity instead of market cap, which suits non-manufacturers like tech, utilities and services. Needs at least 3 of the 4 inputs. Zones: >2.6 safe, 1.1-2.6 grey, <1.1 distress." +
+    (isETF ? " ETFs have no 10-K balance sheet, so this is unavailable." : ""),
   altmanZ: (isETF) =>
     "Classic 5-factor Altman Z-Score (distress_analytics.compute_altman_z): 1.2x(working capital/assets) + 1.4x(retained earnings/assets) + 3.3x(operating income/assets) + 0.6x(market cap/total liabilities) + 1.0x(revenue/assets). Needs at least 3 of the 5 inputs. Zones: >2.99 safe, 1.81-2.99 grey, <1.81 distress." +
     (isETF ? " Stocks only -- ETFs don't file 10-Ks, so this is never computed for them." : ""),
@@ -388,6 +391,9 @@ export default function TickerAnalysis() {
   const altmanZ = distress?.altman_z;
   const altmanZone = altmanZ == null ? null : altmanZ > 2.99 ? "Safe Zone (>2.99)" : altmanZ > 1.81 ? "Grey Zone (1.81-2.99)" : "Distress Zone (<1.81)";
   const altmanCls = altmanZ == null ? "text-on-surface-variant" : altmanZ > 2.99 ? "text-[#16a34a]" : altmanZ > 1.81 ? "text-[#eab308]" : "text-danger";
+  const altmanZ2 = distress?.altman_z2;
+  const altmanZone2 = altmanZ2 == null ? null : altmanZ2 > 2.6 ? "Safe Zone (>2.6)" : altmanZ2 > 1.1 ? "Grey Zone (1.1-2.6)" : "Distress Zone (<1.1)";
+  const altmanCls2 = altmanZ2 == null ? "text-on-surface-variant" : altmanZ2 > 2.6 ? "text-[#16a34a]" : altmanZ2 > 1.1 ? "text-[#eab308]" : "text-danger";
   const piotroski = distress?.piotroski_f;
   const healthScore = distress?.fundamental_health_score;
   const healthChip = healthLevelChip(distress?.health_level);
@@ -515,6 +521,20 @@ export default function TickerAnalysis() {
                   <div className="h-full bg-[#16a34a] w-[60%]" />
                 </div>
                 <span className={`text-label-mono ${altmanCls}`}>{altmanZone || "No data"}</span>
+              </div>
+            </div>
+            <div className="bg-surface border border-surface-container rounded p-4">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-label-mono text-on-surface-variant uppercase flex items-center">Altman Z&Prime; (non-manufacturer)<InfoTip text={statText("altmanZ2", isETF)} /></span>
+                <span className="text-headline-sm text-primary">{altmanZ2 != null ? fmtNum(altmanZ2, 2) : "--"}</span>
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="flex-1 h-2 bg-surface-container rounded-full overflow-hidden flex">
+                  <div className="h-full bg-danger w-[18%]" />
+                  <div className="h-full bg-[#eab308] w-[25%]" />
+                  <div className="h-full bg-[#16a34a] w-[57%]" />
+                </div>
+                <span className={`text-label-mono ${altmanCls2}`}>{altmanZone2 || "No data"}</span>
               </div>
             </div>
             <div className="bg-surface border border-surface-container rounded p-4">

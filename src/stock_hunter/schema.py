@@ -521,6 +521,7 @@ def migrate_db(db_path=DB_NAME):
     # Kept here rather than in the CREATE statement so an existing database
     # from a previous artifact picks them up without losing its rows.
     distress_columns = [
+        ("altman_z2",                "REAL"),
         ("beneish_m",                "REAL"),
         ("beneish_flag",             "INTEGER"),
         ("interest_coverage",        "REAL"),
