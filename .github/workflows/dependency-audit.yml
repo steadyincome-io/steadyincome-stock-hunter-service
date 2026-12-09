@@ -1,0 +1,135 @@
+name: Weekly dependency audit
+
+# Scans the Python services' requirements for vulnerabilities, outdated
+# versions, and whether each recommended upgrade conflicts with the rest of
+# the dependency set. Opens (or refreshes) a single GitHub issue when there is
+# something actionable.
+
+on:
+  schedule:
+    # Monday ~06:23 UTC -- deliberately off the hour/half-hour so this doesn't
+    # pile onto every other scheduled job on GitHub's shared infrastructure.
+    - cron: "23 6 * * 1"
+  workflow_dispatch: {}
+
+concurrency:
+  group: dependency-audit
+  cancel-in-progress: false
+
+# contents: read to check out the repo; issues: write to open/update the
+# report issue. No other access is needed.
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    # Resolution + pip-audit on two requirement sets (pandas/scipy/lxml are
+    # big) plus a dry-run conflict check per finding. Comfortably under this.
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the audit tooling
+        run: |
+          set -euo pipefail
+          # A current pip is required for `pip install --dry-run --report`,
+          # which is how the conflict check inspects the resolver's output.
+          python -m pip install --upgrade pip
+          python -m pip install pip-audit packaging
+
+      - name: Run dependency audit
+        id: audit
+        env:
+          PYTHONPATH: src
+        run: |
+          set -euo pipefail
+          python -m stock_hunter.dependency_audit \
+            --requirements requirements.txt \
+            --requirements infra/functions/position_monitor/requirements.txt \
+            --output-dir dependency-audit \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
+          # The command exits 0 by design; findings are reported through the
+          # `has_findings` step output so this job stays green on bad news.
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-audit-${{ github.run_id }}
+          path: dependency-audit/
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: Ensure the audit label exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Create the label on first use; ignore "already exists".
+          gh label create "dependency-audit" \
+            --color "0E8A16" \
+            --description "Automated Python dependency audit" 2>/dev/null || true
+
+      - name: Open or refresh the audit issue
+        if: steps.audit.outputs.has_findings == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          LABEL="dependency-audit"
+          REPORT="dependency-audit/dependency-audit.md"
+          TITLE="Weekly dependency audit ($(date -u +%Y-%m-%d))"
+
+          EXISTING=$(gh issue list \
+            --label "$LABEL" \
+            --state open \
+            --limit 1 \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING" ]; then
+            echo "Refreshing existing audit issue #$EXISTING"
+            gh issue edit "$EXISTING" \
+              --title "$TITLE" \
+              --body-file "$REPORT"
+          else
+            echo "Creating a new audit issue"
+            gh issue create \
+              --title "$TITLE" \
+              --label "$LABEL" \
+              --body-file "$REPORT"
+          fi
+
+      - name: Close a resolved audit issue
+        # Only run on a confirmed-clean audit. If the audit step failed the
+        # output is empty, and we must not close an issue we didn't re-check.
+        if: steps.audit.outputs.has_findings == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          EXISTING=$(gh issue list \
+            --label "dependency-audit" \
+            --state open \
+            --limit 1 \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING" ]; then
+            echo "All findings resolved; closing issue #$EXISTING"
+            gh issue comment "$EXISTING" \
+              --body "All previously reported dependency findings are resolved as of $(date -u +%Y-%m-%d)."
+            gh issue close "$EXISTING"
+          else
+            echo "No actionable dependency findings; no open issue to close."
+          fi

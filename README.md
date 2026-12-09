@@ -586,6 +586,48 @@ upserted as `active`, and any ticker that's currently `active` but *not* in the 
 screened). This makes membership genuinely two-way: a ticker that drops below $50B falls out of the
 active universe on the next pipeline run after that happens, rather than lingering forever.
 
+### Weekly dependency audit
+
+`.github/workflows/dependency-audit.yml` runs every Monday (plus
+`workflow_dispatch`) and checks the Python services' declared dependencies for:
+
+1. **Known vulnerabilities** — the exact set pip would install is pinned to a
+   temporary file and audited with `pip-audit` (PyPI/OSV advisories). This
+   includes transitive dependencies.
+2. **Outdated direct dependencies** — the resolved version is compared to the
+   latest release on PyPI.
+3. **Upgrade conflicts** — for every flagged package, the workflow rewrites its
+   requirements line to the recommended version in a temp copy and re-runs
+   `pip install --dry-run --report`. The report shows any other packages the
+   resolver would change, or that resolution becomes impossible.
+
+If there is something actionable, the workflow opens a single
+**`dependency-audit`** issue and refreshes its body each week. When a later run
+is clean, it comments on and closes that issue. If nothing is found, no issue
+is opened.
+
+Run it locally the same way (this needs `pip install pip-audit`; everything else
+is already in `requirements.txt`):
+
+```bash
+PYTHONPATH=src python -m stock_hunter.dependency_audit \
+  --requirements requirements.txt \
+  --requirements infra/functions/position_monitor/requirements.txt \
+  --output-dir dependency-audit
+```
+
+This writes `dependency-audit/dependency-audit.md` (the GitHub issue body) and
+`dependency-audit/dependency-audit.json` (machine-readable), and prints the
+Markdown to stdout. `--no-conflict-check` skips the slower resolver checks;
+`--fail-on-findings` exits `2` instead of `0` when there is something to fix.
+
+**Caveat:** because requirements use open ranges (`pkg>=x`) rather than exact
+pins, a clean install already picks the newest compatible release, so
+"outdated" findings for direct dependencies are rare by design. The audit is
+most useful for vulnerabilities (including transitive ones) and for showing how
+far each declared floor lags latest. Committing a lock file would make weekly
+comparisons fully reproducible.
+
 ### 4. Query 10-K and 10-Q Financials from the SQLite Database
 
 Run the query helper to inspect top drawdowns, SEC Form 4 insider trades, and 10-K / 10-Q financial reports from terminal:

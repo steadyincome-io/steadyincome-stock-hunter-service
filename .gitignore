@@ -51,6 +51,9 @@ web/app/public/data/*
 # Logs
 *.log
 
+# Local output from the weekly dependency audit (CI writes it as an artifact)
+dependency-audit/
+
 # Terraform (infra/terraform) -- state lives in the remote GCS backend, never
 # locally or in git; .terraform.lock.hcl IS committed (dependency pinning)
 infra/terraform/.terraform/
