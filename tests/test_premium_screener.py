@@ -3,9 +3,11 @@ in premium_screener.py. No network access: the integration test swaps in a
 fake yfinance module with a synthetic option chain."""
 import math
 import os
+import sqlite3
 import sys
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -219,3 +221,203 @@ def test_stock_in_etf_mode_still_uses_expected_move_width(etf_chain):
     # Expected-move width for 30% IV / 10 DTE is ~1.65, so the first strike
     # at least that far away (93) is used rather than the high-OI 87.
     assert snapshot["long_strike"] == 93.0
+
+
+# ---- live daily closes with stored price_history fallback ------------------
+
+def _price_db(rows):
+    """In-memory price_history just big enough for the fallback paths."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE price_history (ticker TEXT, trade_date TEXT, close_price REAL)")
+    conn.executemany("INSERT INTO price_history VALUES (?, ?, ?)", rows)
+    conn.commit()
+    return conn
+
+
+def _stored_closes(ticker, values):
+    # Oldest -> newest; compute_* order by trade_date DESC, so number the dates.
+    return [
+        (ticker, f"2026-01-{i + 1:02d}", float(value))
+        for i, value in enumerate(values)
+    ]
+
+
+def _ready_pullback_series():
+    """A rising series that ends in a 2% pullback and an up day -- the exact
+    'green + in-band + near 20DMA + reversal' shape the gate calls ready."""
+    return np.concatenate([np.linspace(80, 95, 40), np.linspace(96, 100, 16), [97, 96, 97, 98]])
+
+
+class _FakeDownloadYF:
+    def __init__(self, frame=None, exc=None):
+        self._frame = frame
+        self._exc = exc
+        self.calls = []
+
+    def download(self, tickers, **kwargs):
+        self.calls.append(list(tickers))
+        if self._exc is not None:
+            raise self._exc
+        return self._frame
+
+
+def _batched_frame(tickers, closes_by_symbol, index):
+    columns = pd.MultiIndex.from_product([tickers, ["Open", "Close"]])
+    data = {}
+    for symbol in tickers:
+        data[(symbol, "Open")] = closes_by_symbol[symbol]
+        data[(symbol, "Close")] = closes_by_symbol[symbol]
+    frame = pd.DataFrame(data, index=index, columns=columns)
+    return frame
+
+
+def test_fetch_live_close_series_maps_yahoo_symbols_back(monkeypatch):
+    index = pd.date_range("2026-01-02", periods=3)
+    frame = _batched_frame(
+        ["SPY", "BRK-B"],
+        {"SPY": [1.0, 2.0, 3.0], "BRK-B": [10.0, 11.0, 12.0]},
+        index,
+    )
+    monkeypatch.setattr(ps, "yf", _FakeDownloadYF(frame=frame))
+    monkeypatch.setattr(ps, "throttle_yfinance", lambda: None)
+
+    series = ps.fetch_live_close_series(["SPY", "BRK.B"])
+
+    assert set(series) == {"SPY", "BRK.B"}
+    assert list(series["SPY"]) == [1.0, 2.0, 3.0]
+    assert list(series["BRK.B"]) == [10.0, 11.0, 12.0]
+
+
+def test_fetch_live_close_series_omits_tickers_yahoo_skipped(monkeypatch):
+    index = pd.date_range("2026-01-02", periods=3)
+    frame = _batched_frame(["SPY"], {"SPY": [1.0, 2.0, 3.0]}, index)
+    monkeypatch.setattr(ps, "yf", _FakeDownloadYF(frame=frame))
+    monkeypatch.setattr(ps, "throttle_yfinance", lambda: None)
+
+    series = ps.fetch_live_close_series(["SPY", "MISSING"])
+
+    # The missing ticker is simply absent -- every caller then falls back to
+    # stored price_history for it instead of failing the whole batch.
+    assert set(series) == {"SPY"}
+
+
+def test_fetch_live_close_series_survives_download_failure(monkeypatch):
+    monkeypatch.setattr(ps, "yf", _FakeDownloadYF(exc=RuntimeError("yfinance down")))
+    monkeypatch.setattr(ps, "throttle_yfinance", lambda: None)
+
+    assert ps.fetch_live_close_series(["SPY"]) == {}
+
+
+def test_fetch_live_close_series_empty_without_yfinance(monkeypatch):
+    monkeypatch.setattr(ps, "yf", None)
+
+    assert ps.fetch_live_close_series(["SPY"]) == {}
+
+
+def test_compute_sma_prefers_live_window():
+    conn = _price_db(_stored_closes("SPY", [100.0] * 30))
+    live = np.arange(1, 51, dtype=float)  # last 20 mean = 40.5, stored = 100
+
+    assert ps.compute_sma(conn, "SPY", 20, live_closes=live) == 40.5
+
+
+def test_compute_sma_falls_back_when_live_window_too_short():
+    conn = _price_db(_stored_closes("SPY", [100.0] * 30))
+
+    assert ps.compute_sma(conn, "SPY", 20, live_closes=np.arange(1, 11, dtype=float)) == 100.0
+
+
+def test_market_regime_uses_one_consistent_live_series():
+    live = np.linspace(100.0, 200.0, 200)  # price 200 vs SMA 150
+    conn = _price_db(_stored_closes("SPY", [1.0] * 200))  # stored would say unhealthy
+
+    is_healthy, detail = ps.check_market_regime(conn, index_ticker="SPY", sma_period=200, live_closes=live)
+
+    assert is_healthy is True
+    assert detail["sma_source"] == "live"
+    assert detail["price"] == 200.0
+    assert detail["sma"] == 150.0
+
+
+def test_market_regime_live_series_can_be_unhealthy():
+    live = np.linspace(200.0, 100.0, 200)  # price 100 vs SMA 150
+
+    is_healthy, detail = ps.check_market_regime(None, index_ticker="SPY", sma_period=200, live_closes=live)
+
+    assert is_healthy is False
+    assert detail["sma_source"] == "live"
+
+
+def test_market_regime_falls_back_to_stored_when_yfinance_unavailable(monkeypatch):
+    monkeypatch.setattr(ps, "yf", None)
+    conn = _price_db(_stored_closes("SPY", [100.0] * 30))
+
+    assert ps.fetch_live_close_series(["SPY"]) == {}
+    is_healthy, detail = ps.check_market_regime(conn, index_ticker="SPY", sma_period=20)
+
+    # Stored SMA is still computed; with no live quote the gate fails open but
+    # says so rather than silently pretending it had a fresh price.
+    assert detail["sma_source"] == "stored"
+    assert detail["sma"] == 100.0
+    assert detail["price"] is None
+    assert is_healthy is True
+    assert "failing open" in detail["note"]
+
+
+def test_trend_pullback_context_uses_live_series():
+    conn = _price_db(_stored_closes("X", [1.0] * 60))  # stored-only says red
+    live = _ready_pullback_series()
+
+    live_ctx = ps.compute_trend_pullback_context(None, "X", live_closes=live)
+    stored_ctx = ps.compute_trend_pullback_context(conn, "X")
+
+    assert live_ctx["price_source"] == "live"
+    assert live_ctx["trend_state"] == "green"
+    assert live_ctx["pullback_state"] == "ready"
+    assert stored_ctx["price_source"] == "stored"
+    assert stored_ctx["trend_state"] == "red"
+
+
+def test_realized_vol_prefers_live_series():
+    conn = _price_db(_stored_closes("X", [100.0] * 31))  # stored vol = 0.0
+    live = np.array([100.0, 101.0] * 15 + [100.0])
+
+    live_vol = ps.compute_realized_volatility_pct(conn, "X", lookback_days=30, live_closes=live)
+    stored_vol = ps.compute_realized_volatility_pct(conn, "X", lookback_days=30)
+
+    assert live_vol is not None and live_vol > 0.0
+    assert stored_vol == 0.0
+
+
+def test_rank_and_filter_pool_uses_live_trend_and_price():
+    live = _ready_pullback_series()
+    row = {
+        "ticker": "X", "name": "Fake Inc", "asset_type": "Stock",
+        "price": 1.0,  # stale stored snapshot price
+        "quality_score": 80, "investment_score": 70,
+        "drawdown_opportunity_score": 60,
+    }
+
+    pool, rejections = ps.rank_and_filter_pool(
+        None, [row], {}, "put_credit_spread", 0, live_series={"X": live},
+    )
+
+    assert [r["ticker"] for r in pool] == ["X"]
+    assert row["price"] == pytest.approx(98.0)
+    assert row["trend_state"] == "green"
+    assert "X" not in rejections
+
+
+def test_rank_and_filter_pool_stored_red_without_live_series():
+    conn = _price_db(_stored_closes("X", [1.0] * 60))
+    row = {
+        "ticker": "X", "name": "Fake Inc", "asset_type": "Stock",
+        "price": 1.0, "quality_score": 80, "investment_score": 70,
+        "drawdown_opportunity_score": 60,
+    }
+
+    pool, rejections = ps.rank_and_filter_pool(conn, [row], {}, "put_credit_spread", 0)
+
+    assert pool == []
+    assert "below 50-day SMA" in rejections["X"]

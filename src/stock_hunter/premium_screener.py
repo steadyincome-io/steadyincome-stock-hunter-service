@@ -386,9 +386,15 @@ def is_leveraged_or_inverse_etf(name):
     return any(kw in lower for kw in LEVERAGED_INVERSE_KEYWORDS)
 
 
-def compute_sma(conn, ticker, period=SMA_TREND_FILTER_PERIOD):
-    """Simple moving average of the last `period` daily closes from stored
-    price_history. Returns None if there isn't enough history yet."""
+def compute_sma(conn, ticker, period=SMA_TREND_FILTER_PERIOD, live_closes=None):
+    """Simple moving average of the last `period` daily closes.
+
+    Prefers live closes when the caller supplies them (see
+    fetch_live_close_series); falls back to stored price_history otherwise.
+    Returns None if there isn't enough history either way.
+    """
+    if live_closes is not None and len(live_closes) >= period:
+        return round(float(np.mean(live_closes[-period:])), 2)
     cursor = conn.cursor()
     cursor.execute("""
         SELECT close_price FROM price_history
@@ -406,8 +412,15 @@ def compute_trend_pullback_context(
     fast_period=TREND_FAST_SMA_PERIOD,
     slow_period=SMA_TREND_FILTER_PERIOD,
     pullback_lookback_days=PULLBACK_LOOKBACK_DAYS,
+    live_closes=None,
 ):
-    """Returns a trend/pullback snapshot derived from stored price_history.
+    """Returns a trend/pullback snapshot derived from daily closes.
+
+    Uses `live_closes` (ascending, from fetch_live_close_series) when there
+    are enough of them to cover the requested window, and stored price_history
+    otherwise. Never mixes the two: a live window is internally consistent, so
+    a dividend/split adjustment difference between Yahoo and the stored series
+    can't create a fake discontinuity mid-window.
 
     Trend states:
       - green: price > 20DMA > 50DMA
@@ -427,15 +440,23 @@ def compute_trend_pullback_context(
     missing trailing averages.
     """
     lookback = max(fast_period, slow_period, pullback_lookback_days)
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT trade_date, close_price
-        FROM price_history
-        WHERE ticker = ?
-        ORDER BY trade_date DESC
-        LIMIT ?
-    """, (ticker, lookback))
-    closes = [float(row["close_price"]) for row in cursor.fetchall()]
+    price_source = "stored"
+    closes = []
+    if live_closes is not None and len(live_closes) >= lookback:
+        # Live series is oldest -> newest; the rest of this function wants
+        # newest -> oldest, same as the stored query below.
+        closes = [float(c) for c in live_closes[-lookback:][::-1]]
+        price_source = "live"
+    if not closes:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT trade_date, close_price
+            FROM price_history
+            WHERE ticker = ?
+            ORDER BY trade_date DESC
+            LIMIT ?
+        """, (ticker, lookback))
+        closes = [float(row["close_price"]) for row in cursor.fetchall()]
     if len(closes) < slow_period:
         return None
 
@@ -494,31 +515,44 @@ def compute_trend_pullback_context(
         "sma20_distance_pct": sma20_distance_pct,
         "recent_peak": recent_peak,
         "bullish_reversal": bullish_reversal,
+        "price_source": price_source,
     }
 
 
-def check_market_regime(conn, index_ticker=MARKET_INDEX_TICKER, sma_period=MARKET_SMA_PERIOD):
+def check_market_regime(conn, index_ticker=MARKET_INDEX_TICKER, sma_period=MARKET_SMA_PERIOD, live_closes=None):
     """Gate the whole run, not a single ticker: is the broad market itself
-    healthy enough to sell bullish/neutral premium into? Compares a live
-    price for `index_ticker` against its trailing SMA computed from stored
-    price_history. No amount of per-ticker screening protects against a
-    genuine bear market, so this refuses new entries outright rather than
-    trying to score "recession risk" per candidate.
+    healthy enough to sell bullish/neutral premium into? Compares the latest
+    price for `index_ticker` against its trailing SMA.
+
+    Both legs come from the same live series when the caller supplies one, so
+    the comparison isn't today's quote against a 200-DMA whose newest point is
+    up to a week old (price_history is refreshed weekly by the pipeline). Falls
+    back to stored price_history when live history is unavailable.
 
     Returns (is_healthy, detail_dict). Fails open (treats the market as
     healthy) if data is unavailable, since blocking every run on a data
     hiccup would defeat the screener's purpose -- the detail dict still
     reports what happened so this isn't a silent assumption.
     """
-    live_price = fetch_live_price(index_ticker)
-    sma = compute_sma(conn, index_ticker, sma_period)
+    sma_source = "stored"
+    if live_closes is not None and len(live_closes) >= sma_period:
+        live_price = float(live_closes[-1])
+        sma = round(float(np.mean(live_closes[-sma_period:])), 2)
+        sma_source = "live"
+    else:
+        live_price = fetch_live_price(index_ticker)
+        sma = compute_sma(conn, index_ticker, sma_period)
+
     if live_price is None or sma is None:
         return True, {
-            "index": index_ticker, "price": live_price, "sma": sma,
+            "index": index_ticker, "price": live_price, "sma": sma, "sma_source": sma_source,
             "note": "Insufficient data to evaluate market regime; failing open (treating as healthy)",
         }
     is_healthy = live_price >= sma
-    return is_healthy, {"index": index_ticker, "price": live_price, "sma": sma, "sma_period": sma_period}
+    return is_healthy, {
+        "index": index_ticker, "price": live_price, "sma": sma,
+        "sma_period": sma_period, "sma_source": sma_source,
+    }
 
 
 def check_vix_level(threshold=VIX_PAUSE_THRESHOLD, vix_ticker=VIX_TICKER):
@@ -552,7 +586,7 @@ def check_fomc_proximity(lookahead_days=FOMC_LOOKAHEAD_DAYS):
     return False, {"next_meeting": upcoming[0], "days_away": (upcoming[0] - today).days}
 
 
-def rank_and_filter_pool(conn, all_rows, avoid_list, strategy_key, pool_size, sma_period=SMA_TREND_FILTER_PERIOD):
+def rank_and_filter_pool(conn, all_rows, avoid_list, strategy_key, pool_size, sma_period=SMA_TREND_FILTER_PERIOD, live_series=None):
     """Split all active stocks into an eligible, ranked pool (up to pool_size,
     or the entire eligible set when pool_size is 0/None -- no cap) and a
     rejections dict {ticker: reason} covering everyone else: avoid-list hits,
@@ -579,7 +613,15 @@ def rank_and_filter_pool(conn, all_rows, avoid_list, strategy_key, pool_size, sm
             rejections[ticker] = f"Quality score {row['quality_score']} below strategy minimum {strategy['min_quality_score']}"
             continue
         if strategy["require_uptrend"]:
-            trend_ctx = compute_trend_pullback_context(conn, ticker, fast_period=TREND_FAST_SMA_PERIOD, slow_period=sma_period)
+            series = (live_series or {}).get(ticker)
+            if series is not None and len(series) >= 1:
+                # Keep the row's price in step with the live series so the
+                # rejection text and get_price_context agree with the trend.
+                row["price"] = float(series[-1])
+            trend_ctx = compute_trend_pullback_context(
+                conn, ticker, fast_period=TREND_FAST_SMA_PERIOD, slow_period=sma_period,
+                live_closes=series,
+            )
             if trend_ctx is None:
                 row["trend_state"] = "unavailable"
                 row["trend_label"] = "N/A"
@@ -898,6 +940,68 @@ def fetch_live_price(ticker):
     except Exception as exc:
         warning(f"{ticker}: live price fetch failed, falling back to stored snapshot price: {exc}")
         return None
+
+
+def fetch_live_close_series(tickers, period="1y", batch_size=100):
+    """Batched live daily closes for many tickers at once, oldest -> newest.
+
+    The screener's gates read `price_history`, which the pipeline refreshes
+    once a week. That meant a Monday run compared today's live quote against a
+    200-DMA whose newest observation could be seven days old, and the
+    per-ticker trend/pullback gate couldn't see anything that happened since
+    the last pipeline run -- a stock that turned green this morning was still
+    being judged on last week's close.
+
+    Batched because one `yf.download` for the whole ~280-name universe takes a
+    few seconds, where per-ticker `history()` calls would be hundreds of
+    throttled requests.
+
+    Returns ``{our_ticker: np.ndarray of closes, ascending by date}``. Any
+    ticker yfinance can't answer for is simply absent, and every caller falls
+    back to stored `price_history` for it -- one bad symbol or a partial batch
+    must never fail the run.
+    """
+    if yf is None or not tickers:
+        return {}
+
+    # Yahoo needs BRK-B where this project stores BRK.B. Keep the reverse map
+    # so results come back keyed by our own symbols.
+    symbols = {}
+    for ticker in tickers:
+        symbols.setdefault(_yf_symbol(ticker), ticker)
+
+    throttle_yfinance()
+    series = {}
+    unique = sorted(symbols)
+    for start in range(0, len(unique), batch_size):
+        batch = unique[start:start + batch_size]
+        try:
+            frame = yf.download(
+                batch,
+                period=period,
+                auto_adjust=True,
+                progress=False,
+                group_by="ticker",
+                threads=True,
+            )
+        except Exception as exc:
+            warning(f"live history batch failed for {len(batch)} ticker(s): {exc}")
+            continue
+        if frame is None or frame.empty:
+            continue
+
+        # One ticker comes back with flat columns (Open/High/Low/Close);
+        # multiple tickers come back MultiIndexed by symbol.
+        multi = isinstance(frame.columns, pd.MultiIndex)
+        for symbol in batch:
+            try:
+                block = frame[symbol] if multi else frame
+                closes = block["Close"].dropna().to_numpy(dtype=float)
+            except Exception:
+                continue
+            if closes.size >= 2:
+                series[symbols[symbol]] = closes
+    return series
 
 
 NEWS_HEADLINE_COUNT = 8
@@ -1333,17 +1437,25 @@ def fetch_weekly_option_snapshot(ticker, current_price, strategy_key, realized_v
         return None, f"Option chain lookup failed: {exc}"
 
 
-def compute_realized_volatility_pct(conn, ticker, lookback_days=30):
-    """Annualized realized volatility (%) from stored daily closes."""
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT close_price FROM price_history
-        WHERE ticker = ? ORDER BY trade_date DESC LIMIT ?
-    """, (ticker, lookback_days + 1))
-    closes = [row["close_price"] for row in cursor.fetchall()]
+def compute_realized_volatility_pct(conn, ticker, lookback_days=30, live_closes=None):
+    """Annualized realized volatility (%) from daily closes.
+
+    Prefers live closes when supplied; falls back to stored price_history.
+    """
+    if live_closes is not None and len(live_closes) >= lookback_days + 1:
+        closes = np.array(list(live_closes[-(lookback_days + 1):]), dtype=float)
+    else:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT close_price FROM price_history
+            WHERE ticker = ? ORDER BY trade_date DESC LIMIT ?
+        """, (ticker, lookback_days + 1))
+        closes = [row["close_price"] for row in cursor.fetchall()]
+        if len(closes) < 5:
+            return None
+        closes = np.array(list(reversed(closes)), dtype=float)
     if len(closes) < 5:
         return None
-    closes = np.array(list(reversed(closes)), dtype=float)
     log_returns = np.diff(np.log(closes))
     if len(log_returns) < 5:
         return None
@@ -1652,7 +1764,7 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
                   show_news_sentiment=True, ignore_fomc_gate=False,
                   short_strike_method=SHORT_STRIKE_METHOD, short_target_sigma=SHORT_TARGET_SIGMA,
                   short_target_delta=SHORT_TARGET_DELTA, spread_width_mode=SPREAD_WIDTH_MODE,
-                  fixed_spread_width=FIXED_SPREAD_WIDTH):
+                  fixed_spread_width=FIXED_SPREAD_WIDTH, live_history=True):
     if strategy_key not in STRATEGIES:
         raise ValueError(f"Unknown strategy '{strategy_key}'. Choose from: {list(STRATEGIES)}")
 
@@ -1685,9 +1797,39 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
     else:
         success(f"No FOMC meeting within the next {fomc_lookahead_days} days")
 
+    # Live daily closes, fetched once for the whole active universe and reused
+    # by every gate below: the market 200-DMA, the per-ticker 20/50-DMA and
+    # pullback geometry, the 30-day realized vol, and the spot price used for
+    # strike targeting. price_history is only refreshed weekly by the pipeline,
+    # so a Monday run was otherwise judging today's market against closes up
+    # to a week old -- and the trend gate couldn't see anything that happened
+    # since the last pipeline run. Batched because ~280 per-ticker history()
+    # calls would be hundreds of throttled requests.
+    live_series = {}
+    if live_history and yf is not None:
+        step("Step 0a: fetching live daily closes for the active universe")
+        cursor = conn.cursor()
+        cursor.execute("SELECT ticker FROM universe WHERE status = 'active'")
+        wanted = [r[0] for r in cursor.fetchall()]
+        if market_index not in wanted:
+            wanted.append(market_index)
+        live_series = fetch_live_close_series(wanted)
+        if live_series:
+            success(
+                f"Live closes for {len(live_series)}/{len(wanted)} tickers "
+                f"(the rest fall back to stored price_history)"
+            )
+        else:
+            warning("Live close fetch returned nothing; every gate falls back to stored price_history")
+    elif not live_history:
+        info("Live history disabled (--no-live-history); every gate uses stored price_history")
+
     if strategy["require_uptrend"]:
         step(f"Step 0b: checking market regime ({market_index} trend) and VIX before screening individual names")
-        market_healthy, market_detail = check_market_regime(conn, index_ticker=market_index, sma_period=market_sma_period)
+        market_healthy, market_detail = check_market_regime(
+            conn, index_ticker=market_index, sma_period=market_sma_period,
+            live_closes=live_series.get(market_index),
+        )
         vix_calm, vix_detail = check_vix_level(threshold=vix_threshold)
 
         if not market_healthy:
@@ -1727,7 +1869,10 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
     step("Step 2: applying trend and pullback filters, then ranking remaining candidates")
     all_rows = load_all_active_candidates(conn)
     by_ticker = {row["ticker"]: row for row in all_rows}
-    pool, rejections = rank_and_filter_pool(conn, all_rows, avoid_list, strategy_key, pool_size, sma_period=sma_period)
+    pool, rejections = rank_and_filter_pool(
+        conn, all_rows, avoid_list, strategy_key, pool_size,
+        sma_period=sma_period, live_series=live_series,
+    )
     success(f"Candidate pool after quality/avoid/trend/pullback filters: {len(pool)} tickers")
 
     if yf is None:
@@ -1752,7 +1897,13 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
     stale_price_count = 0
     for row in survivors:
         ticker = row["ticker"]
-        live_price = fetch_live_price(ticker)
+        # Prefer the already-fetched live series; only pay for an extra
+        # per-ticker quote when that ticker was missing from the batch.
+        series = live_series.get(ticker)
+        if series is not None and len(series) >= 1:
+            live_price = float(series[-1])
+        else:
+            live_price = fetch_live_price(ticker)
         if live_price is not None:
             row["price"] = live_price
             row["price_source"] = "live"
@@ -1771,7 +1922,7 @@ def run_screener(db_path=DB_NAME, strategy_key="cash_secured_put", max_picks=0, 
 
         row.update(get_insider_selling_summary(conn, ticker))
 
-        realized_vol = compute_realized_volatility_pct(conn, ticker)
+        realized_vol = compute_realized_volatility_pct(conn, ticker, live_closes=series)
         option_snapshot, reason = fetch_weekly_option_snapshot(
             ticker, row["price"], strategy_key, realized_vol,
             short_otm_pct=short_otm_pct, spread_width_strikes=spread_width_strikes,
@@ -2321,6 +2472,14 @@ if __name__ == "__main__":
                               "(default 0.005 = 0.5%%)")
     parser.add_argument("--show-rejected", action=argparse.BooleanOptionalAction, default=True,
                          help="Print a table of every filtered-out ticker and why (default: on)")
+    parser.add_argument("--live-history", action=argparse.BooleanOptionalAction, default=True,
+                         help="Fetch today's live daily-close history (one batched yfinance call for the whole "
+                              "active universe) and use it for the market 200-DMA, each ticker's 20/50-DMA and "
+                              "pullback setup, 30-day realized vol, and spot price. price_history is refreshed "
+                              "only weekly by the pipeline, so without this a run early in the week compares "
+                              "today's market against closes up to a week old. Falls back per ticker to stored "
+                              "price_history for any symbol yfinance can't answer. Disable with --no-live-history "
+                              "to force the stored series everywhere.")
     parser.add_argument("--show-day-of-week-backtest", action=argparse.BooleanOptionalAction, default=True,
                          help=f"For final candidates only, backtest {DAY_OF_WEEK_BACKTEST_YEARS}y of daily history: "
                               "how often a Tuesday- vs. Wednesday-entered short strike (at --short-otm-pct) would "
@@ -2361,5 +2520,6 @@ if __name__ == "__main__":
         show_day_of_week_backtest=args.show_day_of_week_backtest,
         min_premium_pct_of_strike=args.min_premium_pct_of_strike,
         show_news_sentiment=args.show_news_sentiment,
+        live_history=args.live_history,
     )
     print_report(result, show_rejected=args.show_rejected)

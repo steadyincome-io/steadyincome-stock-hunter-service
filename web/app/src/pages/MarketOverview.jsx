@@ -31,17 +31,23 @@ export default function MarketOverview() {
     const drawdown = queryOne(QUERIES.avgMarketDrawdown) || {};
     const risk = query(QUERIES.riskDistribution) || [];
     const universe = query(QUERIES.universeTable) || [];
-    const averageDailyMove = query(QUERIES.averageDailyMoveTable) || [];
+    // Prefer the materialized movement_stats table (pipeline Step 4g). Fall
+    // back to the original client-side window function only for a .db artifact
+    // that predates it, so an older shipped database still renders.
+    const hasMovementStats = hasTable("movement_stats");
+    const averageDailyMove =
+      query(hasMovementStats ? QUERIES.averageDailyMoveTable : QUERIES.averageDailyMoveTableLegacy) || [];
+    const scorecard = hasTable("company_scorecard") ? query(QUERIES.resilienceScorecardTable) || [] : [];
     const hasRegime = hasTable("market_regime");
     const regime = hasRegime ? queryOne(QUERIES.marketRegime) : null;
     const regimeHistory = hasRegime ? query(QUERIES.marketRegimeHistory, [12]) || [] : [];
-    return { counts, cap, quality, drawdown, risk, universe, averageDailyMove, regime, regimeHistory };
+    return { counts, cap, quality, drawdown, risk, universe, averageDailyMove, scorecard, regime, regimeHistory };
   }, [db]);
 
   if (loading) return <Layout title="Market Overview"><p className="text-on-surface-variant">Loading database...</p></Layout>;
   if (error) return <Layout title="Market Overview"><p className="text-danger">Failed to load database: {error.message}</p></Layout>;
 
-  const { counts, cap, quality, drawdown, risk, universe, averageDailyMove, regime, regimeHistory } = stats;
+  const { counts, cap, quality, drawdown, risk, universe, averageDailyMove, scorecard, regime, regimeHistory } = stats;
   const riskTotal = risk.reduce((s, r) => s + r.n, 0) || 1;
   const rcRegime = regimeChip(regime?.regime);
 
@@ -189,22 +195,25 @@ export default function MarketOverview() {
           <div className="p-4 border-b border-outline-variant bg-surface-bright shrink-0">
             <div className="flex justify-between items-center">
               <h3 className="text-headline-sm text-on-surface m-0">
-                {tableTab === "snapshot" ? "Universe & Daily Snapshot" : "Average Daily Move"}
+                {tableTab === "snapshot" ? "Universe & Daily Snapshot" : tableTab === "movement" ? "Average Daily Move" : "Resilience Scorecard"}
               </h3>
               <span className="text-label-mono text-outline">
-                {tableTab === "snapshot" ? `${universe.length} active tickers` : `${averageDailyMove.length} active stocks`}
+                {tableTab === "snapshot" ? `${universe.length} active tickers` : tableTab === "movement" ? `${averageDailyMove.length} active stocks` : `${scorecard.length} active tickers`}
               </span>
             </div>
             <div className="flex gap-1 mt-3" role="tablist" aria-label="Universe table views">
               <TableTab active={tableTab === "snapshot"} onClick={() => setTableTab("snapshot")}>Daily Snapshot</TableTab>
               <TableTab active={tableTab === "movement"} onClick={() => setTableTab("movement")}>Average Daily Move</TableTab>
+              <TableTab active={tableTab === "scorecard"} onClick={() => setTableTab("scorecard")}>Resilience Scorecard</TableTab>
             </div>
           </div>
           <div className="flex-1 overflow-auto">
             {tableTab === "snapshot" ? (
               <SnapshotTable rows={universe} navigate={navigate} />
-            ) : (
+            ) : tableTab === "movement" ? (
               <MovementTable rows={averageDailyMove} navigate={navigate} />
+            ) : (
+              <ScorecardTable rows={scorecard} navigate={navigate} />
             )}
           </div>
         </div>
@@ -306,27 +315,105 @@ function SnapshotTable({ rows, navigate }) {
 }
 
 function MovementTable({ rows, navigate }) {
+  // Both horizons are stored; 60D is the one to size a trade against, 5Y is
+  // the baseline it should be compared to. A row is NULL (rendered "--") when
+  // its window has fewer than 20 clean observations.
+  const fmtMove = (v) => (v != null ? `${Number(v).toFixed(2)}%` : "--");
+
+  const dates = rows.map((r) => r.last_price_date).filter(Boolean).sort();
+  const latest = dates.length ? dates[dates.length - 1] : null;
+  const staleDays = latest
+    ? Math.floor((Date.now() - new Date(`${latest}T00:00:00`).getTime()) / 86400000)
+    : null;
+  const excluded = rows.reduce((sum, r) => sum + (r.corporate_action_rows || 0), 0);
+
   return (
-    <table className="w-full text-left border-collapse min-w-[700px]">
+    <>
+      {(staleDays > 7 || excluded > 0) && (
+        <p className="px-cell-padding-x py-2 text-label-mono text-on-surface-variant border-b border-outline-variant/50">
+          {staleDays > 7 && (
+            <span className="text-[#d97706]">Prices last updated {latest} ({staleDays}d ago). </span>
+          )}
+          {excluded > 0 && (
+            <span>{excluded} corporate-action return{excluded === 1 ? "" : "s"} (≥20%) excluded from the averages. </span>
+          )}
+        </p>
+      )}
+      <table className="w-full text-left border-collapse min-w-[1000px]">
+        <thead className="sticky top-0 bg-surface-bright shadow-[0_1px_0_#c6c6cd] z-10">
+          <tr>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Ticker</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Name</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Sector</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right" title="Mean absolute daily return over the last 60 sessions. Use this for position sizing and strike distance.">Avg Move (60D)</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right" title="Mean absolute daily return over the full stored history (~5 years). The long-run baseline.">Avg Move (5Y)</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right" title="Annualized standard deviation of 60 daily log returns. Compare against the option chain's implied volatility: IV well above this means premium is rich.">Realized Vol (60D)</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Obs 60D / 5Y</th>
+            <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Data Through</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-outline-variant/50 text-data-tabular bg-surface">
+          {rows.map((row) => (
+            <tr key={row.ticker} className="hover:bg-surface-container-low transition-colors cursor-pointer" onClick={() => navigate(`/analysis/${row.ticker}`)}>
+              <td className="py-cell-padding-y px-cell-padding-x font-bold text-on-surface">{row.ticker}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-md text-on-surface truncate max-w-[240px]">{row.name}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.sector || "--"}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums font-medium">{fmtMove(row.avg_abs_move_60d_pct)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface-variant tabular-nums">{fmtMove(row.avg_abs_move_5y_pct)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface-variant tabular-nums">{fmtMove(row.realized_vol_60d_pct)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface-variant tabular-nums">
+                {row.observations_60d ?? "--"} / {row.observations_5y ?? "--"}
+              </td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface-variant tabular-nums">{row.last_price_date || "--"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function scorecardLabel(label) {
+  if (!label) return { text: "not scored", cls: "text-on-surface-variant bg-surface-container" };
+  const text = String(label).replaceAll("_", " ");
+  if (label === "resilient") return { text, cls: "text-[#16a34a] bg-[#16a34a]/10" };
+  if (label === "fragile") return { text, cls: "text-danger bg-danger/10" };
+  if (label === "watch") return { text, cls: "text-[#d97706] bg-[#d97706]/10" };
+  return { text, cls: "text-on-surface-variant bg-surface-container" };
+}
+
+function ScorecardTable({ rows, navigate }) {
+  const score = (value) => (value == null ? "--" : fmtNum(value, 0));
+  return (
+    <table className="w-full text-left border-collapse min-w-[1200px]">
       <thead className="sticky top-0 bg-surface-bright shadow-[0_1px_0_#c6c6cd] z-10">
         <tr>
-          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Ticker</th>
-          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Name</th>
-          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap">Sector</th>
-          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Avg Daily Move</th>
-          <th className="py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap text-right">Price Observations</th>
+          {['Ticker', 'Name', 'Type', 'Sector', 'Overall', 'Confidence', 'Solvency', 'Durability', 'Profitability', 'Earnings Quality', 'Balance Sheet', 'Concentration Risk', 'Valuation'].map((label, index) => (
+            <th key={label} className={`py-cell-padding-y px-cell-padding-x text-label-mono text-on-surface-variant font-medium whitespace-nowrap ${index >= 5 ? "text-right" : ""}`}>{label}</th>
+          ))}
         </tr>
       </thead>
       <tbody className="divide-y divide-outline-variant/50 text-data-tabular bg-surface">
-        {rows.map((row) => (
-          <tr key={row.ticker} className="hover:bg-surface-container-low transition-colors cursor-pointer" onClick={() => navigate(`/analysis/${row.ticker}`)}>
-            <td className="py-cell-padding-y px-cell-padding-x font-bold text-on-surface">{row.ticker}</td>
-            <td className="py-cell-padding-y px-cell-padding-x text-body-md text-on-surface truncate max-w-[240px]">{row.name}</td>
-            <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.sector || "--"}</td>
-            <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface tabular-nums font-medium">{row.avg_daily_move_pct != null ? `${Number(row.avg_daily_move_pct).toFixed(3)}%` : "--"}</td>
-            <td className="py-cell-padding-y px-cell-padding-x text-right text-on-surface-variant tabular-nums">{row.observation_days ?? "--"}</td>
-          </tr>
-        ))}
+        {rows.map((row) => {
+          const chip = scorecardLabel(row.overall_label);
+          return (
+            <tr key={row.ticker} className="hover:bg-surface-container-low transition-colors cursor-pointer" onClick={() => navigate(`/analysis/${row.ticker}`)}>
+              <td className="py-cell-padding-y px-cell-padding-x font-bold text-on-surface">{row.ticker}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-md text-on-surface truncate max-w-[180px]">{row.name}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.asset_type}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-body-sm text-on-surface-variant">{row.sector || "--"}</td>
+              <td className="py-cell-padding-y px-cell-padding-x"><span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${chip.cls}`}>{chip.text}</span></td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{row.confidence_pct != null ? `${fmtNum(row.confidence_pct, 0)}%` : "--"}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{score(row.solvency_score)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{score(row.durability_score)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{score(row.profitability_score)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{score(row.earnings_quality_score)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{score(row.balance_sheet_score)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums text-danger">{score(row.concentration_risk_score)}</td>
+              <td className="py-cell-padding-y px-cell-padding-x text-right tabular-nums">{score(row.valuation_score)}</td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );

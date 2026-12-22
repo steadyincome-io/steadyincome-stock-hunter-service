@@ -78,7 +78,57 @@ export const QUERIES = {
     WHERE u.status = 'active'
     ORDER BY u.ticker
   `,
+  // Materialized by pipeline Step 4g (see movement_stats.py). Two horizons,
+  // because a 5-year average is not what you size an option position against:
+  // 60d reflects the current regime, 5y is the long-run baseline. The
+  // avg_abs_move_* columns exclude >=20% single-session corporate-action
+  // returns; realized_vol_60d_pct is annualized and is the number to compare
+  // against an option chain's implied vol.
   averageDailyMoveTable: `
+    SELECT
+      u.ticker,
+      u.name,
+      u.sector,
+      ms.observations_5y,
+      ms.avg_abs_move_5y_pct,
+      ms.observations_60d,
+      ms.avg_abs_move_60d_pct,
+      ms.realized_vol_60d_pct,
+      ms.corporate_action_rows,
+      ms.last_price_date
+    FROM universe u
+    LEFT JOIN movement_stats ms ON ms.ticker = u.ticker
+    WHERE u.status = 'active' AND u.asset_type = 'Stock'
+    ORDER BY ms.avg_abs_move_60d_pct IS NULL ASC, ms.avg_abs_move_60d_pct ASC, u.ticker ASC
+  `,
+  resilienceScorecardTable: `
+    SELECT
+      u.ticker,
+      u.name,
+      u.asset_type,
+      u.sector,
+      cs.overall_label,
+      cs.confidence_pct,
+      cs.solvency_score,
+      cs.durability_score,
+      cs.profitability_score,
+      cs.earnings_quality_score,
+      cs.balance_sheet_score,
+      cs.concentration_risk_score,
+      cs.valuation_score,
+      cs.as_of_date
+    FROM universe u
+    LEFT JOIN company_scorecard cs ON cs.ticker = u.ticker
+    WHERE u.status = 'active'
+    ORDER BY cs.overall_label IS NULL ASC, cs.overall_label ASC, cs.confidence_pct DESC, u.ticker ASC
+  `,
+
+  // Fallback for a database artifact that predates the movement_stats table
+  // (the dashboard ships a static .db copy, so an older one can still be
+  // installed). Same shape as above so the component renders either way, but
+  // this is the original ~0.9s client-side window function -- no 60d split, so
+  // the "current" column falls back to the all-history value.
+  averageDailyMoveTableLegacy: `
     WITH daily_returns AS (
       SELECT
         ph.ticker,
@@ -105,8 +155,13 @@ export const QUERIES = {
       u.ticker,
       u.name,
       u.sector,
-      ms.observation_days,
-      ms.avg_daily_move_pct
+      ms.observation_days AS observations_5y,
+      ms.avg_daily_move_pct AS avg_abs_move_5y_pct,
+      ms.observation_days AS observations_60d,
+      ms.avg_daily_move_pct AS avg_abs_move_60d_pct,
+      NULL AS realized_vol_60d_pct,
+      0 AS corporate_action_rows,
+      NULL AS last_price_date
     FROM universe u
     LEFT JOIN move_stats ms ON ms.ticker = u.ticker
     WHERE u.status = 'active' AND u.asset_type = 'Stock'
@@ -180,6 +235,9 @@ export const QUERIES = {
     LIMIT ?
   `,
   distressScore: `SELECT * FROM distress_scores WHERE ticker = ?`,
+  // Evidence-backed 20-answer resilience scorecard per active stock/ETF
+  // (JSON columns: answers_json, exposure_json, evidence_json, top_flags_json).
+  scorecard: `SELECT * FROM company_scorecard WHERE ticker = ?`,
   // Section C -- per-stock downside triggers (new table; guarded by a
   // table-existence check in TickerAnalysis so older DB artifacts still load).
   downsideSignals: `SELECT * FROM downside_signals WHERE ticker = ?`,

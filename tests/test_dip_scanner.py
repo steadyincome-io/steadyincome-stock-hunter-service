@@ -299,3 +299,52 @@ def test_main_watchlist_override(monkeypatch):
     monkeypatch.setattr(ds, "scan", fake_scan)
     ds.main(["--tickers", "iwm, qqq", "--alert-only"])
     assert captured["watchlist"] == ["IWM", "QQQ"]
+
+
+# ---- regime integration ----------------------------------------------------
+
+def _fake_regime(verdict="CAUTION"):
+    return {
+        "as_of": "2026-12-09",
+        "verdict": verdict,
+        "recommendation": "half size; NEW signals only; cap concurrent positions",
+        "risk_off_score": 3,
+        "risk_off_max": 6,
+        "crash_override": False,
+        "crash_checks": 1,
+        "crash_detail": {"corr>0.75": True},
+        "filters": [{
+            "key": "vix", "label": "VIX", "value": 28.0,
+            "rule": "stress if > 25", "ok": False, "available": True,
+            "display": "28.0",
+        }],
+        "metrics": {},
+    }
+
+
+def test_main_json_includes_regime(monkeypatch, capsys):
+    monkeypatch.setattr(ds, "scan", lambda *a, **k: [])
+    monkeypatch.setattr(ds.cf, "fetch_regime", lambda **k: _fake_regime())
+    ds.main(["--json", "--regime", "--tickers", "KO"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["regime"]["verdict"] == "CAUTION"
+    assert payload["regime"]["risk_off_score"] == 3
+
+
+def test_print_report_includes_regime(capsys):
+    ds.print_report([], alert_only=True, regime=_fake_regime())
+    out = capsys.readouterr().out
+    assert "MARKET REGIME" in out
+    assert "half size" in out
+
+
+def test_regime_failure_does_not_abort(monkeypatch, capsys):
+    def boom(**kwargs):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(ds, "scan", lambda *a, **k: [])
+    monkeypatch.setattr(ds.cf, "fetch_regime", boom)
+    code = ds.main(["--json", "--regime", "--tickers", "KO"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["regime"] is None

@@ -302,6 +302,179 @@ function downsideTierChip(tier) {
   return { label: "Severe", cls: "text-[#7f1d1d] bg-[#7f1d1d]/10" };
 }
 
+function parseJsonField(value, fallback) {
+  try {
+    const parsed = JSON.parse(value);
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function scorecardLabelChip(label) {
+  if (label === "resilient") return { label: "Resilient", cls: "text-[#16a34a] bg-[#16a34a]/10" };
+  if (label === "watch") return { label: "Watch", cls: "text-[#d97706] bg-[#d97706]/10" };
+  if (label === "fragile") return { label: "Fragile", cls: "text-danger bg-danger/10" };
+  return { label: "Insufficient evidence", cls: "text-on-surface-variant bg-surface-container" };
+}
+
+function answerLabelChip(label) {
+  const text = String(label || "n/a").replaceAll("_", " ");
+  if (["resilient", "safe", "high", "gaining", "strengthening", "cheap", "covered", "returning_capital"].includes(label)) {
+    return { text, cls: "text-[#16a34a] bg-[#16a34a]/10" };
+  }
+  if (["fragile", "at_risk", "elevated", "vulnerable", "losing", "weakening", "expensive", "diluting", "loss_making", "high"].includes(label)) {
+    return { text, cls: "text-danger bg-danger/10" };
+  }
+  if (["watch", "moderate", "strained", "tight", "watch"].includes(label)) {
+    return { text, cls: "text-[#d97706] bg-[#d97706]/10" };
+  }
+  if (label === "not_applicable") return { text: "not applicable", cls: "text-on-surface-variant bg-surface-container" };
+  return { text, cls: "text-on-surface-variant bg-surface-container" };
+}
+
+function ScorecardPanel({ card }) {
+  const [openId, setOpenId] = useState(null);
+  if (!card) {
+    return (
+      <div className="bg-surface-container-lowest border border-outline-variant rounded-lg p-4">
+        <h3 className="text-headline-sm text-primary">Resilience Scorecard</h3>
+        <p className="text-on-surface-variant text-body-sm mt-2">
+          No scorecard row stored for this ticker yet. Refresh the database snapshot after running the pipeline
+          (Step 4h) or <code>python -m stock_hunter.company_scorecard</code>.
+        </p>
+      </div>
+    );
+  }
+  const answers = parseJsonField(card.answers_json, []);
+  const evidence = parseJsonField(card.evidence_json, {});
+  const flags = parseJsonField(card.top_flags_json, []);
+  const notes = evidence.confidence_notes || [];
+  const lc = scorecardLabelChip(card.overall_label);
+  const scoreRows = [
+    ["Solvency (0-24m)", card.solvency_score, "Higher = stronger"],
+    ["Durability (2-5y)", card.durability_score, "Higher = stronger"],
+    ["Terminal resilience (5-10y)", card.terminal_resilience_score, "Higher = stronger"],
+    ["Profitability", card.profitability_score, "Higher = stronger"],
+    ["Earnings quality", card.earnings_quality_score, "Higher = stronger"],
+    ["Balance sheet", card.balance_sheet_score, "Higher = stronger"],
+    ["Insider signal", card.insider_score, "Higher = healthier; null / n/a for ETFs"],
+    ["Concentration risk", card.concentration_risk_score, "Higher = riskier"],
+    ["Valuation vs own history", card.valuation_score, "Higher = cheaper vs history"],
+  ];
+  return (
+    <div className="bg-surface-container-lowest border border-outline-variant rounded-lg flex flex-col">
+      <div className="p-4 border-b border-surface-container flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-headline-sm text-primary">Resilience Scorecard</h3>
+          <p className="text-body-sm text-on-surface-variant mt-1">
+            Three lenses (solvency / durability / terminal resilience) + 20 evidence-backed answers. Model context and
+            reasoning aid; not personalised investment advice. As of {fmtDate(card.as_of_date)} (model {card.model_version}).
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={`inline-flex items-center px-3 py-1 rounded-full text-body-sm font-medium ${lc.cls}`}>{lc.label}</span>
+          <span className="inline-flex items-center px-2 py-0.5 rounded bg-surface-container text-label-mono text-on-surface-variant">
+            confidence {card.confidence_pct != null ? `${fmtNum(card.confidence_pct, 0)}%` : "--"}
+          </span>
+        </div>
+      </div>
+
+      <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-1">
+          <h4 className="text-label-mono text-on-surface-variant uppercase mb-2">Component scores (0-100)</h4>
+          <div className="space-y-2">
+            {scoreRows.map(([label, value, hint]) => (
+              <div key={label}>
+                <div className="flex justify-between text-body-sm">
+                  <span className="text-on-surface-variant" title={hint}>{label}</span>
+                  <span className="text-data-tabular text-on-surface">{value != null ? fmtNum(value, 1) : "--"}</span>
+                </div>
+                <div className="w-full h-1.5 bg-surface-container rounded-full overflow-hidden mt-1">
+                  {value != null && (
+                    <div
+                      className={`h-full rounded-full ${label === "Concentration risk" ? "bg-danger" : "bg-primary"}`}
+                      style={{ width: `${Math.max(0, Math.min(100, Number(value)))}%` }}
+                    />
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          {notes.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-surface-container">
+              <h4 className="text-label-mono text-on-surface-variant uppercase mb-1">Confidence discounts</h4>
+              <ul className="text-body-sm text-on-surface-variant space-y-0.5">
+                {notes.map((n) => <li key={n}>• {n}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-2">
+          {flags.length > 0 && (
+            <div className="mb-3">
+              <h4 className="text-label-mono text-on-surface-variant uppercase mb-1">Top flags</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {flags.map((f) => (
+                  <span key={f} className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium text-danger bg-danger/10">{f}</span>
+                ))}
+              </div>
+            </div>
+          )}
+          <h4 className="text-label-mono text-on-surface-variant uppercase mb-2">
+            Answers ({answers.length}) — click a row to see evidence and caveats
+          </h4>
+          <div className="divide-y divide-surface-container border border-outline-variant rounded">
+            {answers.map((a) => {
+              const ac = answerLabelChip(a.label);
+              const open = openId === a.id;
+              return (
+                <div key={a.id} className="p-3">
+                  <button
+                    type="button"
+                    onClick={() => setOpenId(open ? null : a.id)}
+                    className="w-full text-left flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-label-mono text-outline">{a.id}</div>
+                      <div className="text-body-md font-medium text-on-surface">{a.question}</div>
+                      <div className="text-body-sm text-on-surface-variant mt-0.5">{a.verdict}</div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${ac.cls}`}>{ac.text}</span>
+                      <span className="text-label-mono text-outline">conf: {a.confidence || "n/a"}</span>
+                      <span className="text-label-mono text-primary">{open ? "hide evidence" : "show evidence"}</span>
+                    </div>
+                  </button>
+                  {open && (
+                    <div className="mt-2 pl-3 border-l-2 border-primary/40 space-y-2">
+                      <div>
+                        <div className="text-label-mono text-on-surface-variant uppercase mb-0.5">Evidence</div>
+                        <ul className="text-body-sm text-on-surface space-y-0.5">
+                          {(a.evidence || []).map((ev, i) => <li key={i}>• {ev}</li>)}
+                        </ul>
+                      </div>
+                      {(a.caveats || []).length > 0 && (
+                        <div>
+                          <div className="text-label-mono text-on-surface-variant uppercase mb-0.5">Caveats</div>
+                          <ul className="text-body-sm text-on-surface-variant space-y-0.5">
+                            {a.caveats.map((c, i) => <li key={i}>• {c}</li>)}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FlagChip({ value, trueLabel = "Yes", falseLabel = "No", dangerWhenTrue = true }) {
   if (value == null) return <span className="text-on-surface-variant">--</span>;
   const isTrue = Number(value) === 1;
@@ -335,6 +508,7 @@ export default function TickerAnalysis() {
       filings: query(QUERIES.tickerFilings, [ticker]),
       insiders: query(QUERIES.insiderTradesForTicker, [ticker, 10]),
       drawdowns: query(QUERIES.drawdownEvents, [ticker, 5]),
+      scorecard: hasTable("company_scorecard") ? queryOne(QUERIES.scorecard, [ticker]) : null,
     };
   }, [db, ticker]);
 
@@ -366,7 +540,7 @@ export default function TickerAnalysis() {
     );
   }
 
-  const { overview, distress, downside, filings, insiders, drawdowns } = detail;
+  const { overview, distress, downside, filings, insiders, drawdowns, scorecard } = detail;
   if (!overview) {
     return (
       <Layout title="Ticker Analysis">
@@ -456,6 +630,8 @@ export default function TickerAnalysis() {
         <ScoreGauge title="Investment Score" value={overview.investment_score} max={100} unit="Conviction Level" {...iLabel} barCls="bg-secondary-container" tooltip={statText("investmentScore", isETF)} />
         <ScoreGauge title="Risk Score" value={overview.risk_score} max={100} unit="Risk Exposure" {...rLabel} barCls="bg-danger" tooltip={statText("riskScore", isETF)} />
       </div>
+
+      <ScorecardPanel card={scorecard} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-surface-container-lowest border border-outline-variant rounded-lg flex flex-col">

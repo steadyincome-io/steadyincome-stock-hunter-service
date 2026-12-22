@@ -24,6 +24,10 @@ What it does, once per run:
    the 50%-take-profit exit price.
 4. Flags upcoming earnings inside the spread's life, since an earnings print
    is the most common way a short-dated short-premium trade blows up.
+5. With --regime, prints a crash-filter / market-regime block first (VIX,
+   VIX term structure, QQQ/HYG vs 200dma, breadth, realized vol, sector
+   correlation) and a suggested action: NORMAL / CAUTION / RISK-OFF / CRASH.
+   It is advisory only and never suppresses a signal.
 
 This is a screening/analysis aid, not investment advice and not an order
 router. The historical win rate is a backtest statistic, not a promise; the
@@ -33,6 +37,7 @@ Usage:
     PYTHONPATH=src python -m stock_hunter.dip_scanner
     PYTHONPATH=src python -m stock_hunter.dip_scanner --alert-only
     PYTHONPATH=src python -m stock_hunter.dip_scanner --json
+    PYTHONPATH=src python -m stock_hunter.dip_scanner --regime
     PYTHONPATH=src python -m stock_hunter.dip_scanner --tickers IWM,QQQ,KO --threshold -3
     PYTHONPATH=src python -m stock_hunter.dip_scanner --plan-all --dte 10
 """
@@ -41,8 +46,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from datetime import datetime
 
+from . import crash_filters as cf
 from . import premium_screener as ps
 from .logger import warning
 from .schema import DB_NAME
@@ -317,9 +324,13 @@ def _status(row):
 
 
 def print_report(results, threshold_pct=DIP_THRESHOLD_PCT, lookback_days=DIP_LOOKBACK_DAYS,
-                 target_delta=TARGET_DELTA, alert_only=False):
+                 target_delta=TARGET_DELTA, alert_only=False, regime=None):
     signals = [r for r in results if r.get("is_signal")]
     errors = [r for r in results if r.get("error")]
+
+    if regime:
+        print(cf.format_regime_report(regime))
+        print()
 
     if not alert_only:
         print(f"{lookback_days}-session return <= {threshold_pct:+.1f}% -> "
@@ -353,6 +364,8 @@ def print_report(results, threshold_pct=DIP_THRESHOLD_PCT, lookback_days=DIP_LOO
         return
 
     print(f"{len(signals)} signal(s):")
+    if regime and regime["verdict"] != cf.VERDICT_NORMAL:
+        print(f"  regime note: {regime['verdict']} -- {regime['recommendation']}")
     print()
     for row in sorted(signals, key=lambda r: r["ret5_pct"]):
         _print_plan(row)
@@ -414,7 +427,7 @@ def _print_plan(row):
 
 
 def build_payload(results, threshold_pct=DIP_THRESHOLD_PCT,
-                  lookback_days=DIP_LOOKBACK_DAYS, **settings):
+                  lookback_days=DIP_LOOKBACK_DAYS, regime=None, **settings):
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "rule": {
@@ -423,6 +436,7 @@ def build_payload(results, threshold_pct=DIP_THRESHOLD_PCT,
             "entry": "close of the signal day",
         },
         "settings": settings,
+        "regime": regime,
         "results": results,
         "signal_count": sum(1 for r in results if r.get("is_signal")),
     }
@@ -480,6 +494,12 @@ def main(argv=None):
                         help="Skip the earnings-inside-expiry check")
     parser.add_argument("--alert-only", action="store_true",
                         help="Only print signals, no watchlist status table")
+    parser.add_argument("--regime", dest="regime", action="store_true",
+                        help="Print the crash-filter / market-regime block "
+                             "(one extra bulk yfinance pull)")
+    parser.add_argument("--no-regime", dest="regime", action="store_false",
+                        help="Skip the market-regime block")
+    parser.set_defaults(regime=False)
     parser.add_argument("--json", action="store_true",
                         help="Emit JSON instead of the text report")
     parser.add_argument("--db-path", default=DB_NAME,
@@ -488,6 +508,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     watchlist = _split_tickers(args.tickers)
+
+    regime = None
+    if args.regime:
+        try:
+            regime = cf.fetch_regime()
+        except Exception as exc:
+            print(f"warning: market regime unavailable: {exc}", file=sys.stderr)
 
     results = scan(
         watchlist=watchlist,
@@ -523,12 +550,14 @@ def main(argv=None):
 
     if args.json:
         print(json.dumps(
-            build_payload(results, args.threshold, args.lookback, **settings),
+            build_payload(results, args.threshold, args.lookback,
+                          regime=regime, **settings),
             indent=2, default=str,
         ))
     else:
         print_report(results, args.threshold, args.lookback,
-                     target_delta=args.delta, alert_only=args.alert_only)
+                     target_delta=args.delta, alert_only=args.alert_only,
+                     regime=regime)
 
     return 0
 

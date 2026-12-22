@@ -106,7 +106,7 @@ The dashboard is read-only. It does not write back to the database.
 
 ### 1. Initialize the SQLite Database
 
-Run the schema module to create `drawdown_analyzer.db` with normalized tables (`universe`, `daily_snapshot`, `price_history`, `insider_trades`, `sec_financials`, `sec_etf_reports`, `etf_holdings`, `etf_nav_history`, `etf_nav_metrics`, `eight_k_events`, `drawdown_events`, `drawdown_summary`, `distress_scores`, `congress_trades`, `pipeline_runs`):
+Run the schema module to create `drawdown_analyzer.db` with normalized tables (`universe`, `daily_snapshot`, `price_history`, `insider_trades`, `sec_financials`, `sec_etf_reports`, `etf_holdings`, `etf_nav_history`, `etf_nav_metrics`, `eight_k_events`, `drawdown_events`, `drawdown_summary`, `distress_scores`, `market_regime`, `downside_signals`, `movement_stats`, `company_scorecard`, `scorecard_benchmarks`, `etf_fund_meta`, `congress_trades`, `pipeline_runs`):
 
 ```bash
 PYTHONPATH=src python -m stock_hunter.schema
@@ -460,7 +460,8 @@ flowchart TD
 | 8 | Parses ETF holdings from N-PORT documents | `etf_holdings` |
 | 9 | Pulls latest Yahoo Finance prices and fundamentals | `price_history`, `daily_snapshot`, and `universe.market_cap` / `last_updated` |
 | 10 | Computes drawdown and investment scores using valuation + narrative risk | `daily_snapshot.quality_score`, `daily_snapshot.investment_score`, `daily_snapshot.valuation_tier`, `daily_snapshot.investment_verdict` |
-| 11 | Writes an execution record | `pipeline_runs` |
+| 11 | Rolls the per-ticker movement statistics (average daily move, 60-day realized vol) into one row each and computes the company/ETF resilience scorecards (20 evidence-backed answers each) for every active ticker in `universe` | `movement_stats`, `company_scorecard` |
+| 12 | Writes an execution record | `pipeline_runs` |
 
 ### Narrative scoring path
 
@@ -534,13 +535,50 @@ If the primary provider returns HTTP 429 and `NARRATIVE_FALLBACK_PROVIDER` is se
 ### Database tables at a glance
 
 - `universe`: the active ticker list and classification metadata
-- `price_history`: 30-day rolling close/volume history per ticker
+- `price_history`: daily close/volume per ticker -- a 5-year backfill on first sight, then the trailing 30 sessions rewritten each run
 - `daily_snapshot`: latest price, drawdown, valuation, and score snapshot
+- `movement_stats`: materialized per-ticker average daily move (5Y and 60D) and 60-day realized volatility, recomputed each run
+- `company_scorecard`: evidence-backed 20-answer resilience card per active stock/ETF, with score columns, confidence and JSON answers/evidence
+- `scorecard_benchmarks`: fetched benchmark closes (SPY/SMH/NVDA/ITB/XHB/XLE/USO/ITA/QQQ/GLD/TLT/HYG) for scorecard betas and diagnostics
+- `etf_fund_meta`: yfinance-sourced ETF metadata (expense ratio, AUM, inception, beta, category)
 - `insider_trades`: Form 4 insider transaction records
 - `sec_financials`: 10-K / 10-Q filing metadata, narrative text, and LLM outputs
 - `sec_etf_reports`: ETF filing metadata and fund-level metrics
 - `etf_holdings`: holdings extracted from ETF filings
 - `pipeline_runs`: run history and execution summary
+
+### Movement statistics (`movement_stats.py`)
+
+The dashboard's **Average Daily Move** table used to compute itself in the browser: a
+`LAG()` window function over the whole `price_history` table (~544k rows) through
+sql.js, on the main thread. Measured at ~0.9s of blocking work on every Market page
+visit, to re-derive a number that only changes when the pipeline runs.
+
+Step 4g now materializes it once per run:
+
+| Column | Meaning |
+| --- | --- |
+| `avg_abs_move_5y_pct` | mean absolute daily return over the full stored history |
+| `avg_abs_move_60d_pct` | same, last 60 sessions -- the horizon to size a trade against |
+| `realized_vol_60d_pct` | annualized stdev of 60 daily log returns, to compare against IV |
+| `corporate_action_rows` | returns excluded as corporate actions |
+| `observations_5y` / `_60d` | return count behind each average |
+| `last_price_date` | newest price in the series, so the UI can flag staleness |
+
+Two deliberate exclusions:
+
+- **Corporate actions.** `price_history.close_price` is an unadjusted close, so a
+  2:1 split reads as a -50% "move". Any single-session return ≥ 20% is dropped from
+  the averages and counted in `corporate_action_rows` instead.
+- **Thin history.** Below 20 clean returns the averages are stored as `NULL` rather
+  than reported as a statistic; the UI renders `--`.
+
+Backfill an existing database without a full pipeline run:
+
+```bash
+PYTHONPATH=src python -m stock_hunter.movement_stats --db drawdown_analyzer.db
+```
+
 
 ### Rerun behavior
 
@@ -735,7 +773,8 @@ What it does, in order (this is the actual execution order -- the code's own ste
    just not treated as disqualifying on its own.
 2. **Strategy fit ranking + trend filter** -- from what's left, `cash_secured_put` and
    `put_credit_spread` additionally require the live price to be above its trailing `--sma-period`
-   (default 50) day simple moving average (computed from stored `price_history`) -- both are
+   (default 50) day simple moving average (both legs from the same live daily-close series, falling back to
+    stored `price_history` per ticker) -- both are
    bullish/neutral strategies, so a name in a confirmed downtrend is rejected with the specific
    price/SMA values shown, same as any other rejection reason. `covered_call` is exempt, since it's
    often written specifically to generate income on a name that's lagging. Survivors are then ranked by
@@ -765,8 +804,9 @@ What it does, in order (this is the actual execution order -- the code's own ste
      still shown as a secondary `MidCr` reference column (upside if you get filled better than the
      conservative assumption), but a spread that isn't a genuine credit even at the conservative fill
      is not viable and is skipped outright.
-   All contract types compare implied volatility to trailing realized volatility (computed from stored
-   `price_history`) as a rough "is the premium rich enough to bother selling" signal, and attach a
+   All contract types compare implied volatility to trailing realized volatility (computed from the
+   live daily-close series, falling back to stored `price_history`) as a rough "is the premium rich
+   enough to bother selling" signal, and attach a
    `ProbOTM%` column -- see "Probability of profit" below.
 5. **Correlation diversification** -- greedily selects the final candidate list so no two picks exceed
    a 0.70 trailing 90-day return correlation, avoiding a final list that's secretly one concentrated
@@ -783,10 +823,16 @@ exit rules (profit target / loss stop / early close) end up profitable.
 
 **Price freshness:** `quality_score`, `risk_score`, and `drawdown_opportunity_score` come from
 `daily_snapshot`, i.e. whatever the last full pipeline run computed -- these aren't intraday-sensitive.
-The displayed `Price` and every OTM strike target, however, are refreshed with a live `yfinance` quote
-at screener runtime (not the potentially stale stored price), since strikes need to match the current
-market, not wherever the price was when the pipeline last ran. If a live quote can't be fetched for a
-ticker, it falls back to the stored price and is marked with a trailing `*` in the report.
+Everything else is refreshed from a single batched live `yfinance` daily-close pull at screener runtime
+(`--live-history`, on by default; `--no-live-history` forces stored `price_history` everywhere):
+the market-regime 200-day SMA, each ticker's 20/50-day trend and pullback geometry, the 30-day
+realized-volatility estimate, the displayed `Price`, and every OTM strike target. `price_history` is
+only refreshed once a week by the pipeline, so without this a Monday run compared today's market
+against closes up to a week old and the trend gate couldn't see anything since the last pipeline run.
+`yfinance` is asked once for the whole ~280-name universe (a few seconds) rather than ~280 throttled
+per-ticker requests; any symbol it can't answer for falls back to stored `price_history` for the
+trend/pullback/vol gates and to the stored `daily_snapshot` price (marked with a trailing `*` in the
+report), and the market gate fails open with a note if neither source has enough history.
 
 **Drawdown / 52-week-low context:** every candidate row also shows `CurrDD%` (current drawdown from the
 52-week high, negative), `AvgDD%` (this ticker's own historical average drawdown magnitude, from
@@ -1083,6 +1129,264 @@ cluster into them), mostly 2022 and 2025-2026; option prices are live chain quot
 priced spreads from a modeled IV surface; single-stock spreads are wider and less liquid than IWM's;
 and one max loss erases roughly 10-25 winners. Size the position off the defined max loss, not the
 win rate.
+
+### Market regime / crash filters
+
+The scanner now prints a market-regime block by default (one extra bulk yfinance pull for QQQ, SPY,
+RSP, HYG, VIX, VIX3M and the 10 sector ETFs). It is **advisory**: it never blocks a signal, it tells
+you whether the crash filters are passing so you can decide whether to size down or stand aside.
+
+Run it standalone:
+
+```bash
+PYTHONPATH=src python -m stock_hunter.crash_filters
+PYTHONPATH=src python -m stock_hunter.crash_filters --json
+```
+
+Disable it in the wrapper with `--no-regime` or `SCAN_REGIME=0`:
+
+```bash
+./scripts/scan_dip_watchlist.sh --no-regime
+SCAN_REGIME=0 ./scripts/scan_dip_watchlist.sh
+```
+
+**Risk-off score (0-6)** — slow regime, one point per failing filter:
+
+| Filter | Stress when |
+|---|---|
+| VIX | > 25 |
+| VIX term (VIX / VIX3M) | > 1.00 (inverted) |
+| QQQ vs 200-day average | below |
+| HYG vs 200-day average | below |
+| Breadth (RSP/SPY, 20 sessions) | < -3% |
+| QQQ realized vol (20d, annualized) | > 30% |
+
+**Crash override (0-4)** — acute regime, two or more of: VIX > 35, VIX/VIX3M > 1.1, HYG < -2% over
+5 sessions, average pairwise sector correlation > 0.75.
+
+Verdict and suggested action:
+
+| Verdict | Score | Action |
+|---|---|---|
+| `NORMAL` | 0-2 | full size; normal rules |
+| `CAUTION` | 3-4 | half size; NEW signals only; cap concurrent positions |
+| `RISK-OFF` | 5-6 | no new put spreads; manage existing positions |
+| `CRASH` | override | no new risk; defined-risk hedges only |
+| `UNKNOWN` | <4 usable filters | treat as `CAUTION` |
+
+Example output:
+
+```text
+MARKET REGIME: CAUTION  (3/6 risk-off, crash override: no)  as of 2026-12-10
+  [PASS] VIX                22.0   (stress if > 25)
+  [PASS] VIX term           1.00   (stress if > 1.00 (inverted))
+  [FAIL] QQQ vs 200dma     -4.8%   (stress if below 200dma)
+  [FAIL] HYG vs 200dma     -0.9%   (stress if below 200dma)
+  [PASS] Breadth 20d       +3.3%   (stress if < -3%)
+  [FAIL] QQQ RV20            40%   (stress if > 30%)
+  crash override (need 2 of 4):
+  [ok  ] VIX > 35               22.1   (crash if > 35)
+  [ok  ] VIX/VIX3M > 1.1        1.00   (crash if > 1.10)
+  [ok  ] HYG 5d < -2%          +0.0%   (crash if < -2%)
+  [ok  ] Sector corr > 0.75     0.46   (crash if > 0.75)
+  -> crash override: no (0/4)
+  -> half size; NEW signals only; cap concurrent positions
+```
+
+This is a confirmation tool, not a prediction: in 2008-2026 the crash override first fired on Lehman
+day (2008-09-15) and six sessions into COVID (2020-02-27), and almost never during the 2022 grind —
+which is the intended behaviour, because 2022 was a slow bear, not a liquidity crash. Use it to gate
+*new* risk, not to liquidate existing positions into a bounce.
+
+## Company & ETF resilience scorecard (`company_scorecard.py`)
+
+Answers the same 20 questions for every active stock and ETF in `universe` (283 tickers at
+the time of writing; use `--watchlist` for the built-in watchlist only), with the evidence
+and caveats printed for every answer instead of collapsing to one black-box score:
+
+| Question ID | Question |
+| --- | --- |
+| `q1_bankruptcy` | Could it go bankrupt / face severe solvency trouble in 5-10 years? Split into three lenses: |
+| `q1a_solvency_0_24m` | Can it meet obligations over 0-24 months? (solvency lens) |
+| `q1b_durability_2_5y` | Is the business durable through a 2-5 year downturn? (durability lens) |
+| `q1c_terminal_5_10y` | What is the 5-10 year terminal / secular risk? (terminal lens) |
+| `q2_housing_exposure` | How exposed is it to a housing crash? |
+| `q3_supply_chain_exposure` | How exposed is it to supply-chain disruption? |
+| `q4_war_oil_exposure` | How exposed is it to war and oil-price shocks? |
+| `q5_insider_selling` | Are insiders selling heavily? (ETF: N/A -> fund distribution/scale substitute) |
+| `q6_profitability` | Is it consistently profitable? (ETF: fund economics vs SPY and fees) |
+| `a1_revenue_shock_30` | Could it survive a 30% revenue shock? (ETF: 5y drawdown/vol stress proxy) |
+| `a2_dividend_buyback_safety` | Are the dividend and buyback safe? (ETF: distribution safety) |
+| `a3_profit_quality` | Is accounting profit backed by cash? (ETF: net-of-fee relative return) |
+| `a4_competitive_position` | Is it gaining or losing share versus peers? (ETF: vs SPY) |
+| `a5_concentration` | Is it dangerously dependent on a few customers, suppliers or countries? (ETF: holdings/country concentration) |
+| `a6_ai_capex_exposure` | How exposed is it to the AI / data-centre capex cycle? |
+| `a7_tariff_china_exposure` | How exposed is it to tariffs and China / Asia? |
+| `a8_valuation` | Is valuation cheap or expensive versus its own history? (ETF: 5y price range percentile, snapshot P/E placeholders ignored) |
+| `a9_balance_sheet_direction` | Is the balance sheet getting stronger or weaker? (ETF: N-PORT net-asset trend) |
+| `a10_dilution_sbc` | Is dilution / stock-based compensation a problem? (ETF: N/A, creations are in-kind) |
+| `a11_refinancing_wall` | Is there a refinancing wall? (ETF: structural leverage/derivatives) |
+
+The three-lens split for Q1 is deliberate: an honest single 5-10 year bankruptcy probability is
+not estimated. `q1_bankruptcy` shows the three lens labels and evidence, and the `overall_label`
+is derived from the lenses (`resilient` when solvency >= 65, durability >= 60 and terminal >= 55;
+`fragile` when solvency < 40, durability < 35 or terminal < 35; `insufficient` when solvency and
+durability are both missing; otherwise `watch`). A stored "Material solvency concerns" flag only
+forces `fragile` when the solvency lens is missing or below 45.
+
+### Table, scores and directions
+
+Stored in `company_scorecard` (one row per ticker, upserted by `ticker`): the question/evidence
+JSON blobs (`answers_json` has all 20 answers with verdict, label, confidence, evidence and
+caveats; `exposure_json` and `evidence_json` retain the raw inputs) plus these columns:
+
+`solvency_score`, `durability_score`, `terminal_resilience_score`, `profitability_score`,
+`earnings_quality_score`, `balance_sheet_score`, `insider_score`, `concentration_risk_score`,
+`exposure_score`, `valuation_score`, `overall_label`, `confidence_pct`, `model_version`,
+`as_of_date`, `computed_at`, `updated_at`.
+
+- All component scores are 0-100 and **higher = stronger/better EXCEPT
+  `concentration_risk_score`, where higher = more concentrated / riskier**.
+- Missing inputs stay `NULL` and counting `None`; nothing is fabricated to fill a score.
+- For ETFs, `insider_score`, `earnings_quality_score` and `balance_sheet_score` are `NULL`
+  (substituted by distributions/scale, relative-return efficiency and N-PORT asset trend
+  respectively); `profitability_score` means fund economics vs SPY and fees.
+- `confidence_pct` starts as the average weighted coverage of the scoring components and then
+  applies transparent reliability discounts, stored in `evidence_json.confidence_notes` and
+  printed under each ticker heading: stocks x0.85 because exposures rest on narrative keyword
+  counts + trailing price betas rather than segment/geographic revenue, x0.95 when filing
+  sections are the stored ~5,000-char truncations (or x0.80 with no narrative text), and x0.85
+  per missing benchmark beta group (SPY/housing/oil/defence/SMH/NVDA); ETFs x0.90 for
+  keyword-based housing/oil/defence/AI weights and domicile-as-country, x0.85 when
+  universe-matched sector data covers <25% of equity weight, and x0.75 with no N-PORT
+  look-through. It is an input-reliability indicator, not a probability that the outlook is
+  right. Per-answer confidence is a coarser high/medium/low label.
+
+### Data sources and computation
+
+- **Fundamentals:** the latest two annual `sec_financials` 10-K rows, backfilled from cached SEC
+  `companyfacts` (`cache/sec_companyfacts/`). Annual history uses `10-K`/`10-K/A` observations
+  only, requires 340-386 day flow durations, picks the tag that reaches the latest fiscal year,
+  normalises shared-unit scaling below 100,000 (millions -> actual), and only fills a missing
+  current metric when the history fiscal year is within ~400 days of the row. Scores cover
+  balance sheet (leverage, liquidity, coverage), profitability (margins, ROE/ROA/ROIC),
+  earnings quality (OCF/NI, accruals, Beneish, Piotroski F, margin volatility, DSO/DIO trend),
+  solvency (distress-analytics fundamental health, FCF/debt, cash, current ratio, interest
+  coverage), structural flags, payout safety, and capital allocation from tagged XBRL facts
+  (SBC, buybacks, share issuance proceeds, split-normalized share-count CAGR and dividend
+  cuts, net debt/EBITDA and interest-coverage trends, capex/reinvestment and capex/D&A).
+  If the current filer CIK has no annual observations (e.g. a successor holding company),
+  the loader falls back to another cached companyfacts snapshot for the same ticker.
+- **Filing narrative scan:** stored 10-K narrative sections (truncated ~5,001 chars each) are
+  sentence-scanned for housing, oil/energy, war/geopolitical, supply chain, tariffs/trade,
+  China/Asia, AI capex, regulation, patent cliff, and customer/supplier/geographic concentration
+  keywords, with the matching sentence quoted as evidence. Counts are keyword counts, not
+  revenue weights; plain geography names such as "Middle East" are not treated as war exposure.
+  Explicit percentage statements (top customer, data-centre, China/Taiwan/Mexico/non-US
+  revenue, import cost, fixed/variable-rate debt) are extracted with their quoted source
+  sentence where present; absent percentages are labelled as not disclosed in stored excerpts,
+  never inferred.
+- **Market exposure:** trailing ~2-year betas and correlations to SPY, QQQ, SMH, NVDA, ITB, XHB,
+  XLE, USO and ITA from `scorecard_benchmarks`, falling back to `price_history` for symbols
+  without benchmark rows. Single-session returns >= 20% are excluded as corporate-action
+  artefacts (`price_history.close_price` is unadjusted).
+- **Valuation:** current P/E, P/FCF and EV/EBITDA vs the company's own 5-fiscal-year history
+  median/percentile plus sector median; daily snapshots carry their own as-of timestamp.
+- **Insider selling:** Form 4 open-market sales (code `S`) and purchases (code `P`) only, in
+  rolling 90/180/365-day windows; grants/exercises/withholding (`A`/`M`/`F` etc.) are counted
+  separately and excluded from the net signal.
+- **Dividends:** `dividend_history` profile with trailing TTM and trailing-4-payment totals and
+  change (used for ETF distribution safety/durability), plus consecutive non-decreasing calendar
+  years from `companyfacts` (current partial year excluded).
+- **Revenue-shock stress:** the 30% revenue-shock answer carries stressed operating income, OCF,
+  FCF, interest coverage, cash-burn runway, and residual cash after modeled two-year FCF plus
+  tagged one-year and two-year debt maturities. Stressed OCF changes dollar-for-dollar with
+  stressed operating income and capex is held constant; this is a screening approximation, not
+  a forecast.
+- **ETFs:** metadata (expense ratio, AUM, inception, beta, category) is refreshed from yfinance
+  into `etf_fund_meta` because `sec_etf_reports.expense_ratio` is stored as 0. The latest N-PORT
+  `etf_holdings` snapshot is looked through: cash-like categories (`STIV`, `DE`, `DFE`, `DBT`,
+  `LON`, `SIMA`) are excluded from the equity denominator, holding names are fuzzy-matched to
+  `universe.name`, missing sector data is filled only for matched issuers (limited to top ~60),
+  and keyword weights for housing/oil-energy/defence/AI-semis are computed over all equity
+  holdings. Country comes from N-PORT holding domicile, not revenue geography. Holdings
+  overlap is the share of the fund's equity weight also held by SPY/QQQ (latest snapshots,
+  normalized issuer names). Liquidity uses 20d/60d average dollar volume from `price_history`;
+  tracking error vs SPY and NAV premium/discount use `etf_nav_history` where available.
+  Funds without N-PORT equity holdings (e.g. commodity/crypto trusts GLD/IAU/IBIT) are flagged
+  as no look-through and get the lower confidence discount.
+
+### Commands
+
+```bash
+# Refresh benchmark closes and ETF fund metadata first (network; only needed when stale)
+PYTHONPATH=src python -m stock_hunter.company_scorecard --refresh-benchmarks --refresh-fund-meta
+
+# Default selection = every active stock and ETF in universe; print the table
+PYTHONPATH=src python -m stock_hunter.company_scorecard
+
+# Built-in watchlist only, or specific tickers
+PYTHONPATH=src python -m stock_hunter.company_scorecard --watchlist
+PYTHONPATH=src python -m stock_hunter.company_scorecard --tickers KO,PEP,QQQ
+
+# Full markdown reports + validation diagnostics
+mkdir -p reports
+PYTHONPATH=src python -m stock_hunter.company_scorecard --all --format markdown \
+  --validate --output reports/universe_scorecard.md
+PYTHONPATH=src python -m stock_hunter.company_scorecard --watchlist --format markdown \
+  --validate --output reports/watchlist_scorecard.md
+
+# JSON for downstream use / other formats
+PYTHONPATH=src python -m stock_hunter.company_scorecard --watchlist --format json
+```
+
+`--all` is accepted as an explicit alias for the default active-universe selection. The
+pipeline also runs Step 4h automatically for every active ticker after movement statistics; it
+uses the already-cached benchmarks/fund metadata, so run the `--refresh-*` flags separately when
+those inputs need updating.
+
+The dashboard shows the same card on each ticker's detail page (Resilience Scorecard panel:
+overall label, confidence with discount notes, component scores, top flags and all 20 answers
+with expandable evidence/caveats). The browser reads the static snapshot
+`web/app/public/data/drawdown_analyzer.db`; refresh it from the live database after a pipeline
+run (SQLite backup, then `cd web/app && npm run build`).
+
+`--validate` checks that every selected card has all 20 questions with evidence, that scores
+stay within 0-100 (or NULL), and runs a small **prior-year 10-K forward diagnostic** (score the
+prior year's facts, then measure the next 12 months' price return and max drawdown). The
+diagnostic is printed with counts and caveats (tiny sample, 10-K publication lag ignored, price
+only, not out-of-sample proof) and is not used to tune scores.
+
+### What the scorecard does not know
+
+- No segment revenue, country-of-revenue, customer/supplier revenue concentration or backlog is
+  stored: Q2-Q4/A6/A7 exposure relies on narrative keyword counts, trailing price betas, ETF
+  country domicile weights and keyword look-through. Treat exposure labels as screening flags.
+- Missing concentration evidence is represented as `NULL` / `insufficient`, rather than a low-risk
+  numeric score. A narrative mention can still produce a low/moderate keyword index, but silence in
+  a truncated filing is not treated as proof of diversification.
+- 10-K narrative text is truncated per section; keyword counts are not revenue-weighted and can
+  pick up generic risk-factor language as well as real exposure.
+- No Form 4 10b5-1 plan flags, insider ownership percentage or historical sale pace are stored.
+  SBC and buyback dollars are only available where the filer tagged them in XBRL; issuance uses
+  cash proceeds and net share-count change as the dilution proxy.
+- Debt maturity ladders exist only where XBRL tags exist (~226/276 filers); commercial paper,
+  revolver availability, covenants, leases and pensions are not modelled, and fixed/floating
+  debt mix is only shown when an explicit percentage appears in stored narrative text.
+- Segment/country revenue, customer/supplier revenue concentration and backlog are not stored
+  as structured fields; disclosed percentages are quote-extracted from truncated excerpts when
+  present and may be absent for many filers.
+- ETF fund flows, turnover, bid-ask spreads, tracking difference versus the fund's own index and
+  intraday creation/redemption data are not stored (tracking error is vs SPY as a proxy, NAV
+  premium/discount only where `etf_nav_history` exists); leveraged/inverse funds are flagged from
+  metadata and penalised but daily path decay is not simulated. ETF sector look-through is sparse
+  where holdings are not in the `universe` table (e.g. IWM/VWO), which is reflected in lower
+  answer confidence and caveats. Funds without N-PORT equity holdings (e.g. GLD/IAU/IBIT) have
+  no look-through and lower confidence.
+- Recent listings with only 10-Q filings and a handful of annual facts (e.g. ANT/SPCX) stay
+  `insufficient` rather than receiving fabricated metrics.
+- Nothing here is personalised investment advice or a probability of bankruptcy/closure; the
+  scorecard is a deterministic, evidence-graded screening view.
 
 ## Infra: position monitor (GCP)
 

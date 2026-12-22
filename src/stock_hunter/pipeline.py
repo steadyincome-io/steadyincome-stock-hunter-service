@@ -16,6 +16,8 @@ from .yfinance_throttle import throttle_yfinance
 from .drawdown_analytics import compute_and_store_drawdowns, drawdown_opportunity_score
 from .distress_analytics import compute_distress, store_distress_score
 from .market_regime import compute_market_regime, store_market_regime
+from .movement_stats import refresh_movement_stats
+from .company_scorecard import refresh_company_scorecards
 from .downside_signals import (
     compute_downside_signals,
     store_downside_signals,
@@ -903,6 +905,33 @@ def run_pipeline(db_path=DB_NAME, skip_form4=False, reset_financials=False, resu
 
     conn.commit()
     progress(95, "Phase 4/5: market data/scoring complete")
+
+    # Step 4g: per-ticker movement statistics (Market page). Computed here so
+    # the dashboard reads ~283 precomputed rows instead of running a 544k-row
+    # window function in the browser on every visit -- measured at ~0.9s per
+    # Market page load before this change. Runs after the price loop above so
+    # the freshly-written price_history rows are included.
+    step("Step 4g/5: computing per-ticker movement statistics")
+    try:
+        movement_tickers = refresh_movement_stats(cursor=cursor)
+        conn.commit()
+        success(f"Movement statistics computed for {movement_tickers} tickers")
+    except Exception as e:
+        error(f"Movement statistics step failed: {e}")
+
+    # Step 4h: company + ETF resilience scorecards for every active ticker
+    # in the universe (default). Uses cached SEC companyfacts for multi-year
+    # history, stored narrative sections for the exposure scan, and
+    # price_history/scorecard_benchmarks for market betas. Network benchmarks
+    # and fund metadata are refreshed separately via
+    # `python -m stock_hunter.company_scorecard --refresh-*`.
+    step("Step 4h/5: computing company & ETF resilience scorecards")
+    try:
+        scorecard_tickers = refresh_company_scorecards(cursor=cursor)
+        conn.commit()
+        success(f"Resilience scorecards computed for {scorecard_tickers} active universe tickers")
+    except Exception as e:
+        error(f"Scorecard step failed: {e}")
 
     # Step 4b: dividend/distribution history (stocks + ETFs alike). Cheap to
     # re-run -- UNIQUE(ticker, ex_date) + INSERT OR IGNORE means only genuinely

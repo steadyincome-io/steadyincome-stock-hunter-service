@@ -436,6 +436,27 @@ def migrate_db(db_path=DB_NAME):
                 updated_at DATETIME
             )
         """),
+        # Materialized per-ticker movement statistics. Previously the dashboard
+        # computed the average absolute daily return client-side with a window
+        # function over the whole price_history table (~544k rows), blocking the
+        # main thread for ~0.9s on every Market page visit. One row per ticker,
+        # refreshed by pipeline Step 4g / `python -m stock_hunter.movement_stats`.
+        # See movement_stats.py for the corporate-action exclusion and the
+        # observation floor behind the NULLs.
+        ("movement_stats", """
+            CREATE TABLE IF NOT EXISTS movement_stats (
+                ticker TEXT PRIMARY KEY,
+                avg_abs_move_5y_pct REAL,
+                avg_abs_move_60d_pct REAL,
+                realized_vol_60d_pct REAL,
+                observations_5y INTEGER,
+                observations_60d INTEGER,
+                corporate_action_rows INTEGER,
+                last_price_date TEXT,
+                computed_at DATETIME,
+                FOREIGN KEY(ticker) REFERENCES universe(ticker)
+            )
+        """),
         # NT 10-K / NT 10-Q notifications of late filing -- a strong, cheap
         # accounting-control red flag. Populated from the same EDGAR
         # submissions feed the 8-K worker already fetches per ticker.
@@ -509,6 +530,71 @@ def migrate_db(db_path=DB_NAME):
                 FOREIGN KEY(ticker) REFERENCES universe(ticker)
             )
         """),
+        # Company & ETF resilience scorecard -- one row per ticker, answers all
+        # six core questions + follow-ups with explicit evidence. See
+        # company_scorecard.py. Component scores are 0-100, higher = stronger
+        # except concentration_risk_score where higher = riskier; NULL = input
+        # missing (never fabricated). answers_json holds the per-question
+        # verdict/evidence; exposure_json and evidence_json hold the raw inputs.
+        ("company_scorecard", """
+            CREATE TABLE IF NOT EXISTS company_scorecard (
+                ticker TEXT PRIMARY KEY,
+                asset_type TEXT NOT NULL,
+                overall_label TEXT NOT NULL,
+                solvency_score REAL,
+                durability_score REAL,
+                terminal_resilience_score REAL,
+                profitability_score REAL,
+                earnings_quality_score REAL,
+                balance_sheet_score REAL,
+                insider_score REAL,
+                concentration_risk_score REAL,
+                exposure_score REAL,
+                valuation_score REAL,
+                confidence_pct REAL,
+                answers_json TEXT NOT NULL,
+                exposure_json TEXT,
+                evidence_json TEXT,
+                top_flags_json TEXT,
+                model_version TEXT,
+                as_of_date TEXT,
+                computed_at DATETIME,
+                updated_at DATETIME,
+                FOREIGN KEY(ticker) REFERENCES universe(ticker)
+            )
+        """),
+        # Benchmark closes for scorecard market analytics. price_history only
+        # holds the main tickers, so housing (ITB/XHB), oil (XLE/USO), defence
+        # (ITA), gold/TLT/HYG are fetched on demand with `--refresh-benchmarks`.
+        ("scorecard_benchmarks", """
+            CREATE TABLE IF NOT EXISTS scorecard_benchmarks (
+                benchmark TEXT NOT NULL,
+                trade_date DATE NOT NULL,
+                close_price REAL NOT NULL,
+                source TEXT,
+                PRIMARY KEY (benchmark, trade_date)
+            )
+        """),
+        # ETF fund metadata from yfinance (expense ratio, AUM, sponsor, category,
+        # inception). sec_etf_reports.expense_ratio is 0 in existing rows, so the
+        # scorecard refreshes this table via `--refresh-fund-meta` instead.
+        ("etf_fund_meta", """
+            CREATE TABLE IF NOT EXISTS etf_fund_meta (
+                ticker TEXT PRIMARY KEY,
+                fund_name TEXT,
+                fund_family TEXT,
+                category TEXT,
+                expense_ratio_pct REAL,
+                total_assets_usd REAL,
+                dividend_yield_pct REAL,
+                inception_date TEXT,
+                beta_3y REAL,
+                nav_price REAL,
+                source TEXT,
+                updated_at DATETIME,
+                FOREIGN KEY(ticker) REFERENCES universe(ticker)
+            )
+        """),
     ]
     for table_name, create_sql in etf_tables:
         try:
@@ -549,14 +635,6 @@ def migrate_db(db_path=DB_NAME):
     try:
         cursor.execute("ALTER TABLE eight_k_events ADD COLUMN is_red_flag INTEGER DEFAULT 0")
         added += 1
-    except sqlite3.OperationalError:
-        pass
-
-    try:
-        cursor.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_etf_holdings_dedup
-            ON etf_holdings (ticker, filing_date, holding_name, cusip, isin)
-        """)
     except sqlite3.OperationalError:
         pass
 
